@@ -267,6 +267,7 @@ declare module 'mineflayer-pathfinder' {
 
 		public canDig: boolean;
 		public canOpenDoors: boolean;
+		public openCost: number;
 		public dontCreateFlow: boolean;
 		public dontMineUnderFallingBlock: boolean;
 		public allow1by1towers: boolean;
@@ -300,6 +301,7 @@ declare module 'mineflayer-pathfinder' {
 		public fences: Set<number>
 		public carpets: Set<number>
 		public openable: Set<number>
+		public doors: Set<number>
 
 		public scafoldingBlocks: number[];
 

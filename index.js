@@ -167,20 +167,80 @@ function inject (bot) {
 
   bot.on('physicsTick', monitorMovement)
 
+  // The middle of the opening beside a door, trapdoor or gate in the cell of a step, in every
+  // state the bot meets it in (one clicked on the way out is met both ways), at the height of the
+  // floor under it. Null when the cell holds none.
+  function doorwayAt (point, opened, next) {
+    const cell = new Vec3(Math.floor(point.x), Math.floor(point.y), Math.floor(point.z))
+    let gap = null
+    for (let dy = 0; dy <= 1; dy++) {
+      const b = stateMovements.getBlock(cell, 0, dy, 0)
+      if (!b.passage) continue
+      const key = stateMovements.openKey(b)
+      const states = b.toggle && opened.has(key) ? [b.toggle] : [b.passage]
+      if (b.toggle && !opened.has(key) && next && next.toPlace.some(t => `${t.x},${t.y},${t.z}` === key)) states.push(b.toggle)
+      for (const s of states) {
+        // A closed trapdoor on the floor is stood on, like a slab: on top of it as it is, or as it
+        // will be once clicked
+        if (s.low && dy === 0 && states.length === 1) return s === b.passage ? null : { x: cell.x + 0.5, y: cell.y + s.top, z: cell.z + 0.5, over: true }
+        gap = gap ? [Math.max(gap[0], s.gap[0]), Math.min(gap[1], s.gap[1]), Math.max(gap[2], s.gap[2]), Math.min(gap[3], s.gap[3])] : s.gap
+      }
+    }
+    if (!gap) return null
+    const floor = getPositionOnTopOf(bot.blockAt(cell.offset(0, -1, 0)))
+    return new Vec3(cell.x + (gap[0] + gap[1]) / 2, floor ? floor.y : cell.y, cell.z + (gap[2] + gap[3]) / 2)
+  }
+
+  // A straight step into or out of a doorway keeps to the doorway's line, and the bot lines up on
+  // it before it goes in: a step on that line counts as reached only on the line (`lane`).
+  function lineUpDoorways (path, end) {
+    for (let i = 0; i < end; i++) {
+      const door = path[i]
+      if (!door.doorway) continue
+      for (const j of [i - 1, i + 1]) {
+        if (j < 0 || j >= end) continue
+        const n = path[j]
+        const alongZ = Math.floor(n.x) === Math.floor(door.x)
+        const alongX = Math.floor(n.z) === Math.floor(door.z)
+        if (alongZ === alongX) continue
+        if (!n.doorway) {
+          if (alongZ) n.x = door.x
+          else n.z = door.z
+        }
+        if (j === i - 1) {
+          n.lane = alongZ ? 'x' : 'z'
+          n.lineUp = true
+          door.lane = n.lane
+        }
+      }
+    }
+  }
+
   function postProcessPath (path) {
-    for (let i = 0; i < path.length; i++) {
+    // Doors clicked along the way, so the steps past them are placed by the opened state
+    const opened = new Set()
+    let end = 0
+    for (; end < path.length; end++) {
+      const i = end
       const curPoint = path[i]
       // A useOne (open a gate/door on the way through) is a click, not a placement:
       // it must not stop the pass, or this node and every one after it keep their
       // raw corner coordinates and the executor steers into the frame
       if (curPoint.toBreak.length > 0 || curPoint.toPlace.some(p => !p.useOne)) break
+      for (const p of curPoint.toPlace) opened.add(`${p.x},${p.y},${p.z}`)
+      // A doorway's step is the middle of the opening on the floor. getPositionOnTopOf would put
+      // it on top of the door's panel, where the bot can never get to.
+      const doorway = doorwayAt(curPoint, opened, path[i + 1])
+      if (doorway) {
+        curPoint.x = doorway.x
+        curPoint.y = doorway.y
+        curPoint.z = doorway.z
+        if (!doorway.over) curPoint.doorway = true
+        continue
+      }
       const b = bot.blockAt(new Vec3(curPoint.x, curPoint.y, curPoint.z))
-      // An openable block is a doorway: its node is the floor centre. getPositionOnTopOf
-      // would put it on top of the swung-open leaf (offset ~0.9 and a block up), which
-      // the walk simulation can never reach — the bot stands in the open doorway until 'stuck'
-      const doorway = stateMovements && stateMovements.openable && b && stateMovements.openable.has(b.type)
       const liquid = b && b.boundingBox === 'empty' && (stateMovements.liquids.has(b.type) || b.isWaterlogged === true)
-      if (b && (liquid || doorway || ((b.type === ladderId || b.type === vineId) && i + 1 < path.length && path[i + 1].y < curPoint.y))) {
+      if (b && (liquid || ((b.type === ladderId || b.type === vineId) && i + 1 < path.length && path[i + 1].y < curPoint.y))) {
         curPoint.x = Math.floor(curPoint.x) + 0.5
         curPoint.y = Math.floor(curPoint.y)
         curPoint.z = Math.floor(curPoint.z) + 0.5
@@ -198,6 +258,7 @@ function inject (bot) {
         curPoint.z = Math.floor(curPoint.z) + 0.5
       }
     }
+    lineUpDoorways(path, end)
 
     if (!bot.pathfinder.enablePathShortcut || stateMovements.exclusionAreasStep.length !== 0 || path.length === 0) return path
 
@@ -426,6 +487,20 @@ function inject (bot) {
     }
   })
 
+  // How far a step is, x and z. Near a doorway it is measured from where the bot's speed takes
+  // it (about 1.2 times its speed once it lets go): sideways on the doorway's line, and both ways
+  // on the step before it, where the bot lines up, so it brakes instead of sliding into the frame.
+  function aimAt (point) {
+    const p = bot.entity.position
+    const v = bot.entity.velocity
+    const dx = point.x - p.x
+    const dz = point.z - p.z
+    if (point.lineUp) return [dx - 1.2 * v.x, dz - 1.2 * v.z]
+    if (point.lane === 'x') return [dx - 1.2 * v.x, dz]
+    if (point.lane === 'z') return [dx, dz - 1.2 * v.z]
+    return [dx, dz]
+  }
+
   function monitorMovement () {
     // Test freemotion
     if (stateMovements && stateMovements.allowFreeMotion && stateGoal && stateGoal.entity) {
@@ -528,12 +603,33 @@ function inject (bot) {
         fullStop()
       }
 
-      // Open gates or doors
+      // Open or close doors, trapdoors and gates
       if (placingBlock?.useOne) {
         if (!lockUseBlock.tryAcquire()) return
-        bot.activateBlock(bot.blockAt(new Vec3(placingBlock.x, placingBlock.y, placingBlock.z))).then(() => {
+        const door = bot.blockAt(new Vec3(placingBlock.x, placingBlock.y, placingBlock.z), false)
+        if (placingBlock.clicked) {
           lockUseBlock.release()
+          // Wait for the server to change it; a door it never changes ends in 'stuck'
+          if (door && door.stateId === placingBlock.stateId) return
           placingBlock = nextPoint.toPlace.shift()
+          // That was the last click at this step: walk on
+          if (!placingBlock) {
+            placing = false
+            lastNodeTime = performance.now()
+          }
+          return
+        }
+        if (!door || (placingBlock.stateId !== undefined && door.stateId !== placingBlock.stateId)) {
+          // Changed since the path was planned (somebody opened it already): a click would undo it
+          lockUseBlock.release()
+          placing = false
+          resetPath('door_changed', false)
+          return
+        }
+        const clicking = placingBlock
+        bot.activateBlock(door).then(() => {
+          clicking.clicked = true
+          lockUseBlock.release()
         }, err => {
           console.error(err)
           lockUseBlock.release()
@@ -583,10 +679,11 @@ function inject (bot) {
       return
     }
 
-    let dx = nextPoint.x - p.x
+    let [dx, dz] = aimAt(nextPoint)
     const dy = nextPoint.y - p.y
-    let dz = nextPoint.z - p.z
-    if (Math.abs(dx) <= 0.35 && Math.abs(dz) <= 0.35 && Math.abs(dy) < (bot.entity.isInWater && dy > 0 ? 0.25 : 1)) {
+    // A step on a doorway's line is reached only on the line
+    const off = nextPoint.lane === 'x' ? Math.abs(dx) : nextPoint.lane === 'z' ? Math.abs(dz) : 0
+    if (Math.abs(dx) <= 0.35 && Math.abs(dz) <= 0.35 && Math.abs(dy) < (bot.entity.isInWater && dy > 0 ? 0.25 : 1) && off <= 0.05) {
       // arrived at next point
       lastNodeTime = performance.now()
       if (stopPathing) {
@@ -610,8 +707,7 @@ function inject (bot) {
         fullStop()
         return
       }
-      dx = nextPoint.x - p.x
-      dz = nextPoint.z - p.z
+      ;[dx, dz] = aimAt(nextPoint)
     }
 
     bot.look(Math.atan2(-dx, -dz), 0)
