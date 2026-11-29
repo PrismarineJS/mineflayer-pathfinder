@@ -40,6 +40,12 @@ function inject (bot) {
   bot.pathfinder.searchRadius = -1 // in blocks, limits of the search area, -1: don't limit the search
   bot.pathfinder.enablePathShortcut = false // disabled by default as it can cause bugs in specific configurations
   bot.pathfinder.LOSWhenPlacingBlocks = true
+  // How near a door is clicked, from the eyes to its middle
+  bot.pathfinder.doorReach = 3.5
+  // How long the server has to answer a click on a door before the door counts as refused
+  bot.pathfinder.doorAnswerMs = 1000
+  // Put doors, trapdoors and gates the bot opened or closed back as they were, once it is past them
+  bot.pathfinder.closeDoorsBehind = true
 
   bot.pathfinder.bestHarvestTool = (block) => {
     const availableTools = bot.inventory.items()
@@ -167,20 +173,84 @@ function inject (bot) {
 
   bot.on('physicsTick', monitorMovement)
 
+  // The middle of the opening beside a door, trapdoor or gate in the cell of a step, in every
+  // state the bot meets it in (one clicked on the way out is met both ways), at the height of the
+  // floor under it. Null when the cell holds none.
+  function doorwayAt (point, opened, next) {
+    const cell = new Vec3(Math.floor(point.x), Math.floor(point.y), Math.floor(point.z))
+    let gap = null
+    for (let dy = 0; dy <= 1; dy++) {
+      const b = stateMovements.getBlock(cell, 0, dy, 0)
+      if (!b.passage) continue
+      const key = stateMovements.openKey(b)
+      const states = b.toggle && opened.has(key) ? [b.toggle] : [b.passage]
+      if (b.toggle && !opened.has(key) && next && next.toPlace.some(t => `${t.x},${t.y},${t.z}` === key)) states.push(b.toggle)
+      for (const s of states) {
+        // A closed trapdoor on the floor is stood on, like a slab: on top of it as it is, or as it
+        // will be once clicked
+        if (s.low && dy === 0 && states.length === 1) return s === b.passage ? null : { x: cell.x + 0.5, y: cell.y + s.top, z: cell.z + 0.5, over: true }
+        gap = gap ? [Math.max(gap[0], s.gap[0]), Math.min(gap[1], s.gap[1]), Math.max(gap[2], s.gap[2]), Math.min(gap[3], s.gap[3])] : s.gap
+      }
+    }
+    if (!gap) return null
+    const floor = getPositionOnTopOf(bot.blockAt(cell.offset(0, -1, 0)))
+    return new Vec3(cell.x + (gap[0] + gap[1]) / 2, floor ? floor.y : cell.y, cell.z + (gap[2] + gap[3]) / 2)
+  }
+
+  // A straight step into or out of a doorway keeps to the doorway's line, and the bot lines up on
+  // it before it goes in: a step on that line counts as reached only on the line (`lane`).
+  function lineUpDoorways (path, end) {
+    for (let i = 0; i < end; i++) {
+      const door = path[i]
+      if (!door.doorway) continue
+      for (const j of [i - 1, i + 1]) {
+        if (j < 0 || j >= end) continue
+        const n = path[j]
+        const alongZ = Math.floor(n.x) === Math.floor(door.x)
+        const alongX = Math.floor(n.z) === Math.floor(door.z)
+        if (alongZ === alongX) continue
+        if (!n.doorway) {
+          if (alongZ) n.x = door.x
+          else n.z = door.z
+        }
+        if (j === i - 1) {
+          n.lane = alongZ ? 'x' : 'z'
+          n.lineUp = true
+          door.lane = n.lane
+        } else if (!n.doorway) {
+          // The step out is reached once the bot's box is out of the doorway's cell, so it does
+          // not turn into the frame's corner
+          n.leave = alongZ ? 'z' : 'x'
+        }
+      }
+    }
+  }
+
   function postProcessPath (path) {
-    for (let i = 0; i < path.length; i++) {
+    // Doors clicked along the way, so the steps past them are placed by the opened state
+    const opened = new Set()
+    let end = 0
+    for (; end < path.length; end++) {
+      const i = end
       const curPoint = path[i]
       // A useOne (open a gate/door on the way through) is a click, not a placement:
       // it must not stop the pass, or this node and every one after it keep their
       // raw corner coordinates and the executor steers into the frame
       if (curPoint.toBreak.length > 0 || curPoint.toPlace.some(p => !p.useOne)) break
+      for (const p of curPoint.toPlace) opened.add(`${p.x},${p.y},${p.z}`)
+      // A doorway's step is the middle of the opening on the floor. getPositionOnTopOf would put
+      // it on top of the door's panel, where the bot can never get to.
+      const doorway = doorwayAt(curPoint, opened, path[i + 1])
+      if (doorway) {
+        curPoint.x = doorway.x
+        curPoint.y = doorway.y
+        curPoint.z = doorway.z
+        if (!doorway.over) curPoint.doorway = true
+        continue
+      }
       const b = bot.blockAt(new Vec3(curPoint.x, curPoint.y, curPoint.z))
-      // An openable block is a doorway: its node is the floor centre. getPositionOnTopOf
-      // would put it on top of the swung-open leaf (offset ~0.9 and a block up), which
-      // the walk simulation can never reach — the bot stands in the open doorway until 'stuck'
-      const doorway = stateMovements && stateMovements.openable && b && stateMovements.openable.has(b.type)
       const liquid = b && b.boundingBox === 'empty' && (stateMovements.liquids.has(b.type) || b.isWaterlogged === true)
-      if (b && (liquid || doorway || ((b.type === ladderId || b.type === vineId) && i + 1 < path.length && path[i + 1].y < curPoint.y))) {
+      if (b && (liquid || ((b.type === ladderId || b.type === vineId) && i + 1 < path.length && path[i + 1].y < curPoint.y))) {
         curPoint.x = Math.floor(curPoint.x) + 0.5
         curPoint.y = Math.floor(curPoint.y)
         curPoint.z = Math.floor(curPoint.z) + 0.5
@@ -198,6 +268,7 @@ function inject (bot) {
         curPoint.z = Math.floor(curPoint.z) + 0.5
       }
     }
+    lineUpDoorways(path, end)
 
     if (!bot.pathfinder.enablePathShortcut || stateMovements.exclusionAreasStep.length !== 0 || path.length === 0) return path
 
@@ -426,7 +497,131 @@ function inject (bot) {
     }
   })
 
+  // Through a doorway and the steps next to it the bot walks: a sprint slides it into the frame
+  const nearDoorway = point => point.doorway || point.lane !== undefined || point.leave !== undefined
+
+  // Clicks on doors not answered yet, by place: when, and the state before
+  const doorClicks = new Map()
+  // Doors this walk opened or closed, to put back once the bot is past them
+  let usedDoors = []
+
+  const onPath = (n, pos) => Math.floor(n.x) === pos.x && Math.floor(n.z) === pos.z && Math.abs(Math.ceil(n.y - 1e-6) - pos.y) <= 1
+
+  function putDoorsBack () {
+    if (usedDoors.length === 0) return
+    if (!bot.pathfinder.closeDoorsBehind) {
+      usedDoors = []
+      return
+    }
+    const p = bot.entity.position
+    usedDoors = usedDoors.filter(d => {
+      const b = bot.blockAt(d.pos, false)
+      // Gone, changed by somebody else, or left far behind
+      if (!b || b.stateId !== d.stateId) return false
+      const ox = Math.abs(p.x - d.pos.x - 0.5)
+      const oz = Math.abs(p.z - d.pos.z - 0.5)
+      if (Math.max(ox, oz) > 4) return false
+      // Still in the doorway, about to walk through it, or the goal is not reached yet
+      if (ox < 0.85 && oz < 0.85 && p.y < d.pos.y + 2 && p.y + 1.8 > d.pos.y) return true
+      if (path.slice(0, 4).some(n => onPath(n, d.pos))) return true
+      if (path.length === 0 && stateGoal) return true
+      if (!lockUseBlock.tryAcquire()) return true
+      bot.activateBlock(b).catch(() => {}).then(() => lockUseBlock.release())
+      return false
+    })
+  }
+
+  // Clicks the next door on the path once it is in reach, while the bot walks on
+  function clickDoorsAhead () {
+    const eye = bot.entity.position.offset(0, 1.62, 0)
+    for (const n of path.slice(0, 3)) {
+      if (n.toBreak.length > 0 || n.toPlace.some(t => !t.useOne)) return
+      for (const t of n.toPlace) {
+        if (t.clicked) continue
+        const key = `${t.x},${t.y},${t.z}`
+        const pos = new Vec3(t.x, t.y, t.z)
+        if (eye.distanceTo(pos.offset(0.5, 0.5, 0.5)) > bot.pathfinder.doorReach) return
+        const block = bot.blockAt(pos, false)
+        if (!block) return
+        // Clicked for a path before this one and not answered yet
+        const before = doorClicks.get(key)
+        if (before && before.was === block.stateId && performance.now() - before.at < bot.pathfinder.doorAnswerMs) {
+          t.clicked = true
+          continue
+        }
+        if (t.stateId !== undefined && block.stateId !== t.stateId) {
+          // Changed since the path was planned (somebody opened it already): a click would undo it
+          resetPath('door_changed', false)
+          return
+        }
+        if (!lockUseBlock.tryAcquire()) return
+        doorClicks.set(key, { at: performance.now(), was: block.stateId })
+        t.clicked = true
+        bot.activateBlock(block).catch(() => {}).then(() => lockUseBlock.release())
+        return
+      }
+    }
+  }
+
+  // Where the clicks of a step stand: 'open' when the server changed every door, 'refused' when
+  // it left one as it was, 'waiting' otherwise
+  function doorsOf (step) {
+    let waiting = false
+    for (const t of step.toPlace) {
+      const key = `${t.x},${t.y},${t.z}`
+      const click = doorClicks.get(key)
+      if (!t.clicked || !click) {
+        waiting = true
+        continue
+      }
+      const pos = new Vec3(t.x, t.y, t.z)
+      const b = bot.blockAt(pos, false)
+      if (b && b.stateId !== click.was) continue
+      if (performance.now() - click.at < bot.pathfinder.doorAnswerMs) {
+        waiting = true
+        continue
+      }
+      doorClicks.delete(key)
+      stateMovements.unopenable.add(key)
+      bot.emit('door_refused', pos)
+      resetPath('door_refused')
+      return 'refused'
+    }
+    if (waiting) return 'waiting'
+    for (const t of step.toPlace) {
+      const key = `${t.x},${t.y},${t.z}`
+      doorClicks.delete(key)
+      const pos = new Vec3(t.x, t.y, t.z)
+      const b = bot.blockAt(pos, false)
+      if (b) usedDoors.push({ pos, stateId: b.stateId })
+    }
+    step.toPlace = []
+    return 'open'
+  }
+
+  // A door on the path is still shut: hold where the bot is, off the door
+  function holdForDoor () {
+    bot.clearControlStates()
+    lastNodeTime = performance.now()
+  }
+
+  // How far a step is, x and z. Near a doorway it is measured from where the bot's speed takes
+  // it (about 1.2 times its speed once it lets go): sideways on the doorway's line, and both ways
+  // on the steps before and after it, where the bot lines up or turns, so it brakes instead of
+  // sliding into the frame.
+  function aimAt (point) {
+    const p = bot.entity.position
+    const v = bot.entity.velocity
+    const dx = point.x - p.x
+    const dz = point.z - p.z
+    if (point.lineUp || point.leave) return [dx - 1.2 * v.x, dz - 1.2 * v.z]
+    if (point.lane === 'x') return [dx - 1.2 * v.x, dz]
+    if (point.lane === 'z') return [dx, dz - 1.2 * v.z]
+    return [dx, dz]
+  }
+
   function monitorMovement () {
+    putDoorsBack()
     // Test freemotion
     if (stateMovements && stateMovements.allowFreeMotion && stateGoal && stateGoal.entity) {
       const target = stateGoal.entity
@@ -519,6 +714,21 @@ function inject (bot) {
       }
       return
     }
+    // Doors, trapdoors and gates are clicked from a few steps away, so the bot goes on through
+    // them, and waits only for one still shut when it gets there. One the server does not change
+    // (a protected door) is left be, and the walk finds another way.
+    clickDoorsAhead()
+    if (path.length === 0) return
+    nextPoint = path[0]
+    if (!placing && nextPoint.toPlace.length > 0 && nextPoint.toPlace.every(t => t.useOne)) {
+      const doors = doorsOf(nextPoint)
+      if (doors === 'refused') return
+      if (doors === 'waiting') {
+        holdForDoor()
+        return
+      }
+    }
+
     // Handle block placement
     // TODO: sneak when placing or make sure the block is not interactive
     if (placing || nextPoint.toPlace.length > 0) {
@@ -528,18 +738,6 @@ function inject (bot) {
         fullStop()
       }
 
-      // Open gates or doors
-      if (placingBlock?.useOne) {
-        if (!lockUseBlock.tryAcquire()) return
-        bot.activateBlock(bot.blockAt(new Vec3(placingBlock.x, placingBlock.y, placingBlock.z))).then(() => {
-          lockUseBlock.release()
-          placingBlock = nextPoint.toPlace.shift()
-        }, err => {
-          console.error(err)
-          lockUseBlock.release()
-        })
-        return
-      }
       const block = stateMovements.getScaffoldingItem()
       if (!block) {
         resetPath('no_scaffolding_blocks')
@@ -583,10 +781,12 @@ function inject (bot) {
       return
     }
 
-    let dx = nextPoint.x - p.x
+    let [dx, dz] = aimAt(nextPoint)
     const dy = nextPoint.y - p.y
-    let dz = nextPoint.z - p.z
-    if (Math.abs(dx) <= 0.35 && Math.abs(dz) <= 0.35 && Math.abs(dy) < (bot.entity.isInWater && dy > 0 ? 0.25 : 1)) {
+    // A step on a doorway's line is reached only on the line
+    const off = nextPoint.lane === 'x' ? Math.abs(dx) : nextPoint.lane === 'z' ? Math.abs(dz) : 0
+    const along = nextPoint.leave === 'x' ? Math.abs(nextPoint.x - p.x) : nextPoint.leave === 'z' ? Math.abs(nextPoint.z - p.z) : 0
+    if (Math.abs(dx) <= 0.35 && Math.abs(dz) <= 0.35 && Math.abs(dy) < (bot.entity.isInWater && dy > 0 ? 0.25 : 1) && off <= 0.05 && along <= 0.2) {
       // arrived at next point
       lastNodeTime = performance.now()
       if (stopPathing) {
@@ -606,12 +806,11 @@ function inject (bot) {
       }
       // not done yet
       nextPoint = path[0]
-      if (nextPoint.toBreak.length > 0 || nextPoint.toPlace.length > 0) {
+      if (nextPoint.toBreak.length > 0 || nextPoint.toPlace.some(t => !t.useOne)) {
         fullStop()
         return
       }
-      dx = nextPoint.x - p.x
-      dz = nextPoint.z - p.z
+      ;[dx, dz] = aimAt(nextPoint)
     }
 
     bot.look(Math.atan2(-dx, -dz), 0)
@@ -622,10 +821,10 @@ function inject (bot) {
       if (Math.abs(dx) <= 0.35 && Math.abs(dz) <= 0.35) bot.setControlState('forward', false)
       bot.setControlState('jump', true)
       bot.setControlState('sprint', false)
-    } else if (stateMovements.allowSprinting && physics.canStraightLine(path, true)) {
+    } else if (stateMovements.allowSprinting && !nearDoorway(nextPoint) && physics.canStraightLine(path, true)) {
       bot.setControlState('jump', false)
       bot.setControlState('sprint', true)
-    } else if (stateMovements.allowSprinting && physics.canSprintJump(path)) {
+    } else if (stateMovements.allowSprinting && !nearDoorway(nextPoint) && physics.canSprintJump(path)) {
       bot.setControlState('jump', true)
       bot.setControlState('sprint', true)
     } else if (physics.canStraightLine(path)) {
