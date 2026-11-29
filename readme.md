@@ -139,6 +139,14 @@ Think Timeout in milliseconds.
 How many milliseconds per tick are allocated to thinking.
  * `Default` - `40`
 
+### bot.pathfinder.doorReach
+How near a door, trapdoor or gate on the path is clicked, from the bot's eyes to its middle. The bot clicks it while it walks up to it, and waits only if it is still shut when it gets there.
+ * `Default` - `3.5`
+
+### bot.pathfinder.doorAnswerMs
+How long the server has to answer a click on a door. A door that has not changed by then counts as refused (`door_refused`): it is not clicked again, and the walk looks for another way.
+ * `Default` - `1000`
+
 ### bot.pathfinder.searchRadius
 The search limiting radius, in blocks, if `-1` the search is not limited by distance.
  * `Default` - `-1`
@@ -339,8 +347,12 @@ A dictionary of the number of entities intersecting each floored block coordinat
 * Dictionary of costs `{string: number}`
 
 ### canOpenDoors
-Enable feature to open Fence Gates. Unreliable and known to be buggy.
+Open or close a wooden door, trapdoor or fence gate that is in the way. Iron doors and trapdoors are never clicked. Doors, trapdoors and gates are planned by the shape of their state either way: an open door is walked through, a closed trapdoor is walked over, and none of them is ever dug.
 * Default - `false`
+
+### openCost
+Cost added to a move for each door, trapdoor or gate it clicks.
+* Default - `2`
 
 # Events:
 
@@ -368,6 +380,11 @@ Called when the path is reset, with a reason:
  * `no_scaffolding_blocks`
  * `place_error`
  * `stuck`
+ * `door_changed` - a door on the path changed since the path was planned
+ * `door_refused` - the server did not open a door the bot clicked
+
+### door_refused
+Called with the position of a door, trapdoor or gate the server did not change when the bot clicked it. The bot does not click it again with these movements (`movements.unopenable`).
 
  ### path_stop
  Called when the pathing has been stopped by `bot.pathfinder.stop()`

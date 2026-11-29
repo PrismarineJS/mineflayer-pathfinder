@@ -75,6 +75,10 @@ declare module 'mineflayer-pathfinder' {
 		thinkTimeout: number;
 		/** ms, amount of thinking per tick (max 50 ms) */
 		tickTimeout: number;
+		/** how near a door on the path is clicked, from the eyes to its middle */
+		doorReach: number;
+		/** ms the server has to answer a click on a door before it counts as refused */
+		doorAnswerMs: number;
 		readonly goal: goals.Goal | null;
 		readonly movements: Movements;
 
@@ -267,6 +271,9 @@ declare module 'mineflayer-pathfinder' {
 
 		public canDig: boolean;
 		public canOpenDoors: boolean;
+		public openCost: number;
+		/** doors the server would not open, by the place of their lower half as 'x,y,z' */
+		public unopenable: Set<string>;
 		public dontCreateFlow: boolean;
 		public dontMineUnderFallingBlock: boolean;
 		public allow1by1towers: boolean;
@@ -300,6 +307,7 @@ declare module 'mineflayer-pathfinder' {
 		public fences: Set<number>
 		public carpets: Set<number>
 		public openable: Set<number>
+		public doors: Set<number>
 
 		public scafoldingBlocks: number[];
 
@@ -439,8 +447,10 @@ declare module 'mineflayer' {
 		path_reset: (
 			reason: 'goal_updated' | 'movements_updated' |
 				'block_updated' | 'chunk_loaded' | 'goal_moved' | 'dig_error' |
-				'no_scaffolding_blocks' | 'place_error' | 'stuck'
+				'no_scaffolding_blocks' | 'place_error' | 'stuck' |
+				'door_changed' | 'door_refused'
 		) => void;
+		door_refused: (position: Vec3) => void;
 		path_stop: () => void;
 	}
 
