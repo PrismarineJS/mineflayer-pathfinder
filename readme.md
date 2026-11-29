@@ -339,8 +339,12 @@ A dictionary of the number of entities intersecting each floored block coordinat
 * Dictionary of costs `{string: number}`
 
 ### canOpenDoors
-Enable feature to open Fence Gates. Unreliable and known to be buggy.
+Open or close a wooden door, trapdoor or fence gate that is in the way. Iron doors and trapdoors are never clicked. Doors, trapdoors and gates are planned by the shape of their state either way: an open door is walked through, a closed trapdoor is walked over, and none of them is ever dug.
 * Default - `false`
+
+### openCost
+Cost added to a move for each door, trapdoor or gate it clicks.
+* Default - `2`
 
 # Events:
 
