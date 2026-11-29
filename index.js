@@ -40,6 +40,10 @@ function inject (bot) {
   bot.pathfinder.searchRadius = -1 // in blocks, limits of the search area, -1: don't limit the search
   bot.pathfinder.enablePathShortcut = false // disabled by default as it can cause bugs in specific configurations
   bot.pathfinder.LOSWhenPlacingBlocks = true
+  // How near a door is clicked, from the eyes to its middle
+  bot.pathfinder.doorReach = 3.5
+  // How long the server has to answer a click on a door before the door counts as refused
+  bot.pathfinder.doorAnswerMs = 1000
 
   bot.pathfinder.bestHarvestTool = (block) => {
     const availableTools = bot.inventory.items()
@@ -211,6 +215,10 @@ function inject (bot) {
           n.lane = alongZ ? 'x' : 'z'
           n.lineUp = true
           door.lane = n.lane
+        } else if (!n.doorway) {
+          // The step out is reached once the bot's box is out of the doorway's cell, so it does
+          // not turn into the frame's corner
+          n.leave = alongZ ? 'z' : 'x'
         }
       }
     }
@@ -487,15 +495,90 @@ function inject (bot) {
     }
   })
 
+  // Through a doorway and the steps next to it the bot walks: a sprint slides it into the frame
+  const nearDoorway = point => point.doorway || point.lane !== undefined || point.leave !== undefined
+
+  // Clicks on doors not answered yet, by place: when, and the state before
+  const doorClicks = new Map()
+
+  // Clicks the next door on the path once it is in reach, while the bot walks on
+  function clickDoorsAhead () {
+    const eye = bot.entity.position.offset(0, 1.62, 0)
+    for (const n of path.slice(0, 3)) {
+      if (n.toBreak.length > 0 || n.toPlace.some(t => !t.useOne)) return
+      for (const t of n.toPlace) {
+        if (t.clicked) continue
+        const key = `${t.x},${t.y},${t.z}`
+        const pos = new Vec3(t.x, t.y, t.z)
+        if (eye.distanceTo(pos.offset(0.5, 0.5, 0.5)) > bot.pathfinder.doorReach) return
+        const block = bot.blockAt(pos, false)
+        if (!block) return
+        // Clicked for a path before this one and not answered yet
+        const before = doorClicks.get(key)
+        if (before && before.was === block.stateId && performance.now() - before.at < bot.pathfinder.doorAnswerMs) {
+          t.clicked = true
+          continue
+        }
+        if (t.stateId !== undefined && block.stateId !== t.stateId) {
+          // Changed since the path was planned (somebody opened it already): a click would undo it
+          resetPath('door_changed', false)
+          return
+        }
+        if (!lockUseBlock.tryAcquire()) return
+        doorClicks.set(key, { at: performance.now(), was: block.stateId })
+        t.clicked = true
+        bot.activateBlock(block).catch(() => {}).then(() => lockUseBlock.release())
+        return
+      }
+    }
+  }
+
+  // Where the clicks of a step stand: 'open' when the server changed every door, 'refused' when
+  // it left one as it was, 'waiting' otherwise
+  function doorsOf (step) {
+    let waiting = false
+    for (const t of step.toPlace) {
+      const key = `${t.x},${t.y},${t.z}`
+      const click = doorClicks.get(key)
+      if (!t.clicked || !click) {
+        waiting = true
+        continue
+      }
+      const pos = new Vec3(t.x, t.y, t.z)
+      const b = bot.blockAt(pos, false)
+      if (b && b.stateId !== click.was) continue
+      if (performance.now() - click.at < bot.pathfinder.doorAnswerMs) {
+        waiting = true
+        continue
+      }
+      doorClicks.delete(key)
+      stateMovements.unopenable.add(key)
+      bot.emit('door_refused', pos)
+      resetPath('door_refused')
+      return 'refused'
+    }
+    if (waiting) return 'waiting'
+    for (const t of step.toPlace) doorClicks.delete(`${t.x},${t.y},${t.z}`)
+    step.toPlace = []
+    return 'open'
+  }
+
+  // A door on the path is still shut: hold where the bot is, off the door
+  function holdForDoor () {
+    bot.clearControlStates()
+    lastNodeTime = performance.now()
+  }
+
   // How far a step is, x and z. Near a doorway it is measured from where the bot's speed takes
   // it (about 1.2 times its speed once it lets go): sideways on the doorway's line, and both ways
-  // on the step before it, where the bot lines up, so it brakes instead of sliding into the frame.
+  // on the steps before and after it, where the bot lines up or turns, so it brakes instead of
+  // sliding into the frame.
   function aimAt (point) {
     const p = bot.entity.position
     const v = bot.entity.velocity
     const dx = point.x - p.x
     const dz = point.z - p.z
-    if (point.lineUp) return [dx - 1.2 * v.x, dz - 1.2 * v.z]
+    if (point.lineUp || point.leave) return [dx - 1.2 * v.x, dz - 1.2 * v.z]
     if (point.lane === 'x') return [dx - 1.2 * v.x, dz]
     if (point.lane === 'z') return [dx, dz - 1.2 * v.z]
     return [dx, dz]
@@ -594,6 +677,21 @@ function inject (bot) {
       }
       return
     }
+    // Doors, trapdoors and gates are clicked from a few steps away, so the bot goes on through
+    // them, and waits only for one still shut when it gets there. One the server does not change
+    // (a protected door) is left be, and the walk finds another way.
+    clickDoorsAhead()
+    if (path.length === 0) return
+    nextPoint = path[0]
+    if (!placing && nextPoint.toPlace.length > 0 && nextPoint.toPlace.every(t => t.useOne)) {
+      const doors = doorsOf(nextPoint)
+      if (doors === 'refused') return
+      if (doors === 'waiting') {
+        holdForDoor()
+        return
+      }
+    }
+
     // Handle block placement
     // TODO: sneak when placing or make sure the block is not interactive
     if (placing || nextPoint.toPlace.length > 0) {
@@ -603,39 +701,6 @@ function inject (bot) {
         fullStop()
       }
 
-      // Open or close doors, trapdoors and gates
-      if (placingBlock?.useOne) {
-        if (!lockUseBlock.tryAcquire()) return
-        const door = bot.blockAt(new Vec3(placingBlock.x, placingBlock.y, placingBlock.z), false)
-        if (placingBlock.clicked) {
-          lockUseBlock.release()
-          // Wait for the server to change it; a door it never changes ends in 'stuck'
-          if (door && door.stateId === placingBlock.stateId) return
-          placingBlock = nextPoint.toPlace.shift()
-          // That was the last click at this step: walk on
-          if (!placingBlock) {
-            placing = false
-            lastNodeTime = performance.now()
-          }
-          return
-        }
-        if (!door || (placingBlock.stateId !== undefined && door.stateId !== placingBlock.stateId)) {
-          // Changed since the path was planned (somebody opened it already): a click would undo it
-          lockUseBlock.release()
-          placing = false
-          resetPath('door_changed', false)
-          return
-        }
-        const clicking = placingBlock
-        bot.activateBlock(door).then(() => {
-          clicking.clicked = true
-          lockUseBlock.release()
-        }, err => {
-          console.error(err)
-          lockUseBlock.release()
-        })
-        return
-      }
       const block = stateMovements.getScaffoldingItem()
       if (!block) {
         resetPath('no_scaffolding_blocks')
@@ -683,7 +748,8 @@ function inject (bot) {
     const dy = nextPoint.y - p.y
     // A step on a doorway's line is reached only on the line
     const off = nextPoint.lane === 'x' ? Math.abs(dx) : nextPoint.lane === 'z' ? Math.abs(dz) : 0
-    if (Math.abs(dx) <= 0.35 && Math.abs(dz) <= 0.35 && Math.abs(dy) < (bot.entity.isInWater && dy > 0 ? 0.25 : 1) && off <= 0.05) {
+    const along = nextPoint.leave === 'x' ? Math.abs(nextPoint.x - p.x) : nextPoint.leave === 'z' ? Math.abs(nextPoint.z - p.z) : 0
+    if (Math.abs(dx) <= 0.35 && Math.abs(dz) <= 0.35 && Math.abs(dy) < (bot.entity.isInWater && dy > 0 ? 0.25 : 1) && off <= 0.05 && along <= 0.2) {
       // arrived at next point
       lastNodeTime = performance.now()
       if (stopPathing) {
@@ -703,7 +769,7 @@ function inject (bot) {
       }
       // not done yet
       nextPoint = path[0]
-      if (nextPoint.toBreak.length > 0 || nextPoint.toPlace.length > 0) {
+      if (nextPoint.toBreak.length > 0 || nextPoint.toPlace.some(t => !t.useOne)) {
         fullStop()
         return
       }
@@ -718,10 +784,10 @@ function inject (bot) {
       if (Math.abs(dx) <= 0.35 && Math.abs(dz) <= 0.35) bot.setControlState('forward', false)
       bot.setControlState('jump', true)
       bot.setControlState('sprint', false)
-    } else if (stateMovements.allowSprinting && physics.canStraightLine(path, true)) {
+    } else if (stateMovements.allowSprinting && !nearDoorway(nextPoint) && physics.canStraightLine(path, true)) {
       bot.setControlState('jump', false)
       bot.setControlState('sprint', true)
-    } else if (stateMovements.allowSprinting && physics.canSprintJump(path)) {
+    } else if (stateMovements.allowSprinting && !nearDoorway(nextPoint) && physics.canSprintJump(path)) {
       bot.setControlState('jump', true)
       bot.setControlState('sprint', true)
     } else if (physics.canStraightLine(path)) {

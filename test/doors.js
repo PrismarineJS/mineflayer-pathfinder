@@ -74,14 +74,43 @@ for (const version of WALK_VERSIONS) {
   describe(`doors in their places, walked with physics, ${version}`, function () {
     this.timeout(60000)
 
-    it('opens a closed door on the way and keeps off its edges', async () => {
+    it('opens a closed door on the way without stopping, and keeps off its edges', async () => {
       for (const latency of [2, 6]) {
         const w = hallway(version)
         door(w, 0, 0, 'north', 'left', false)
         const r = await walk(w, [0, 0, 4], [0, 0, -4], { latency })
         assert.ok(r.reached, 'reached')
+        assert.ok(r.stoppedTicks * 50 <= 50, `stood still at the door for ${r.stoppedTicks * 50} ms`)
         assert.deepStrictEqual(r.bumps, [])
       }
+    })
+
+    it('takes another way when the server refuses to open a door', async () => {
+      const w = new World(version)
+      w.fill([-6, 0, 0], [6, 2, 0], 'stone')
+      door(w, -2, 0, 'south', 'left', false)
+      door(w, 3, 0, 'south', 'left', false)
+      const r = await walk(w, [-2, 0, 4], [-2, 0, -4], { refuse: p => p.x === -2 })
+      assert.deepStrictEqual(r.refused.map(p => p.toArray()), [[-2, 0, 0]])
+      assert.ok(r.resets.includes('door_refused'))
+      assert.ok(r.reached, 'reached')
+      assert.strictEqual(r.clicks.filter(c => c.pos.x === -2).length, 1, 'clicked the refused door once')
+    })
+
+    it('does not click a door somebody else opened meanwhile', async () => {
+      const w = hallway(version)
+      door(w, 0, 0, 'north', 'left', false)
+      const sim = simBot(w, new Vec3(0.5, 0, 4.5))
+      // Opened by another player on the bot's second tick
+      const step = sim.step
+      sim.step = async () => {
+        if (sim.tick === 1) w.door(0, 0, 0, 'north', 'left', true)
+        await step()
+      }
+      const r = await walkTo(sim, new Vec3(0, 0, -4))
+      assert.ok(r.reached, 'reached')
+      assert.deepStrictEqual(r.clicks, [])
+      assert.strictEqual(open(w, 0, 0, 0), 'true')
     })
 
     it('shuts an open door that walls the way, and walks through', async () => {
