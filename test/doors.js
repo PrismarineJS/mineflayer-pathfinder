@@ -82,7 +82,20 @@ for (const version of WALK_VERSIONS) {
         assert.ok(r.reached, 'reached')
         assert.ok(r.stoppedTicks * 50 <= 50, `stood still at the door for ${r.stoppedTicks * 50} ms`)
         assert.deepStrictEqual(r.bumps, [])
+        assert.strictEqual(r.clicks.length, 2, 'opened, and shut behind')
+        assert.strictEqual(open(w, 0, 0, 0), 'false')
       }
+    })
+
+    it('leaves the door open with closeDoorsBehind off', async () => {
+      const w = hallway(version)
+      door(w, 0, 0, 'north', 'left', false)
+      const sim = simBot(w, new Vec3(0.5, 0, 4.5))
+      sim.bot.pathfinder.closeDoorsBehind = false
+      const r = await walkTo(sim, new Vec3(0, 0, -4))
+      assert.ok(r.reached, 'reached')
+      assert.strictEqual(r.clicks.length, 1)
+      assert.strictEqual(open(w, 0, 0, 0), 'true')
     })
 
     it('takes another way when the server refuses to open a door', async () => {
@@ -113,13 +126,14 @@ for (const version of WALK_VERSIONS) {
       assert.strictEqual(open(w, 0, 0, 0), 'true')
     })
 
-    it('shuts an open door that walls the way, and walks through', async () => {
+    it('shuts an open door that walls the way, walks through, and opens it again', async () => {
       const w = hallway(version)
       // Open, facing east, hinge left: its panel lies across the hallway
       door(w, 0, 0, 'east', 'left', true)
       const r = await walk(w, [0, 0, 4], [0, 0, -4])
       assert.ok(r.reached, 'reached')
       assert.deepStrictEqual(r.bumps, [])
+      assert.strictEqual(open(w, 0, 0, 0), 'true')
     })
 
     it('walks past an open door kept against the wall as it is', async () => {
@@ -139,6 +153,7 @@ for (const version of WALK_VERSIONS) {
       const r = await walk(w, [0, 0, 4], [1, 0, -4])
       assert.ok(r.reached, 'reached')
       assert.deepStrictEqual(r.bumps, [])
+      assert.ok(open(w, 0, 0, 0) === 'false' && open(w, 1, 0, 0) === 'false', 'both shut behind')
     })
 
     it('turns a corner right behind a door without cutting it', async () => {
@@ -203,11 +218,17 @@ for (const version of WALK_VERSIONS) {
 
     it('goes through the gate in a fence line', async () => {
       const w = new World(version)
-      for (let x = -8; x <= 8; x++) w.set(x, 0, 0, 'oak_fence', { east: true, west: true, north: false, south: false })
+      // Before 1.13 the data has a fence's post only, not its arms; a wall stands in for the fence there
+      for (let x = -8; x <= 8; x++) {
+        if (w.b.legacy) w.set(x, 0, 0, 'stone')
+        else w.set(x, 0, 0, 'oak_fence', { east: true, west: true, north: false, south: false })
+      }
       w.set(0, 0, 0, 'oak_fence_gate', { facing: 'south', in_wall: false, open: false })
       const r = await walk(w, [0, 0, 4], [0, 0, -4])
       assert.ok(r.reached, 'reached')
       assert.deepStrictEqual(r.bumps, [])
+      assert.deepStrictEqual(r.clicks.map(c => c.name), [r.clicks[0].name, r.clicks[0].name], 'opened, and shut behind')
+      assert.strictEqual(open(w, 0, 0, 0), 'false')
     })
 
     it('never clicks an iron door, and goes round by a wooden one', async () => {

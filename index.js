@@ -44,6 +44,8 @@ function inject (bot) {
   bot.pathfinder.doorReach = 3.5
   // How long the server has to answer a click on a door before the door counts as refused
   bot.pathfinder.doorAnswerMs = 1000
+  // Put doors, trapdoors and gates the bot opened or closed back as they were, once it is past them
+  bot.pathfinder.closeDoorsBehind = true
 
   bot.pathfinder.bestHarvestTool = (block) => {
     const availableTools = bot.inventory.items()
@@ -500,6 +502,34 @@ function inject (bot) {
 
   // Clicks on doors not answered yet, by place: when, and the state before
   const doorClicks = new Map()
+  // Doors this walk opened or closed, to put back once the bot is past them
+  let usedDoors = []
+
+  const onPath = (n, pos) => Math.floor(n.x) === pos.x && Math.floor(n.z) === pos.z && Math.abs(Math.ceil(n.y - 1e-6) - pos.y) <= 1
+
+  function putDoorsBack () {
+    if (usedDoors.length === 0) return
+    if (!bot.pathfinder.closeDoorsBehind) {
+      usedDoors = []
+      return
+    }
+    const p = bot.entity.position
+    usedDoors = usedDoors.filter(d => {
+      const b = bot.blockAt(d.pos, false)
+      // Gone, changed by somebody else, or left far behind
+      if (!b || b.stateId !== d.stateId) return false
+      const ox = Math.abs(p.x - d.pos.x - 0.5)
+      const oz = Math.abs(p.z - d.pos.z - 0.5)
+      if (Math.max(ox, oz) > 4) return false
+      // Still in the doorway, about to walk through it, or the goal is not reached yet
+      if (ox < 0.85 && oz < 0.85 && p.y < d.pos.y + 2 && p.y + 1.8 > d.pos.y) return true
+      if (path.slice(0, 4).some(n => onPath(n, d.pos))) return true
+      if (path.length === 0 && stateGoal) return true
+      if (!lockUseBlock.tryAcquire()) return true
+      bot.activateBlock(b).catch(() => {}).then(() => lockUseBlock.release())
+      return false
+    })
+  }
 
   // Clicks the next door on the path once it is in reach, while the bot walks on
   function clickDoorsAhead () {
@@ -558,7 +588,13 @@ function inject (bot) {
       return 'refused'
     }
     if (waiting) return 'waiting'
-    for (const t of step.toPlace) doorClicks.delete(`${t.x},${t.y},${t.z}`)
+    for (const t of step.toPlace) {
+      const key = `${t.x},${t.y},${t.z}`
+      doorClicks.delete(key)
+      const pos = new Vec3(t.x, t.y, t.z)
+      const b = bot.blockAt(pos, false)
+      if (b) usedDoors.push({ pos, stateId: b.stateId })
+    }
     step.toPlace = []
     return 'open'
   }
@@ -585,6 +621,7 @@ function inject (bot) {
   }
 
   function monitorMovement () {
+    putDoorsBack()
     // Test freemotion
     if (stateMovements && stateMovements.allowFreeMotion && stateGoal && stateGoal.entity) {
       const target = stateGoal.entity

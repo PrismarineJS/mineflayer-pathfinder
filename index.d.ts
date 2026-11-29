@@ -79,6 +79,8 @@ declare module 'mineflayer-pathfinder' {
 		doorReach: number;
 		/** ms the server has to answer a click on a door before it counts as refused */
 		doorAnswerMs: number;
+		/** put doors the bot opened or closed back as they were once it is past them */
+		closeDoorsBehind: boolean;
 		readonly goal: goals.Goal | null;
 		readonly movements: Movements;
 

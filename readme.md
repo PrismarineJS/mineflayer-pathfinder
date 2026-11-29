@@ -143,6 +143,10 @@ How many milliseconds per tick are allocated to thinking.
 How near a door, trapdoor or gate on the path is clicked, from the bot's eyes to its middle. The bot clicks it while it walks up to it, and waits only if it is still shut when it gets there.
  * `Default` - `3.5`
 
+### bot.pathfinder.closeDoorsBehind
+Put a door, trapdoor or gate the bot opened or closed on its way back as it was, once the bot is past it and has left its doorway. A door somebody else changed meanwhile, or one the bot is more than 4 blocks from, is left as it is.
+ * `Default` - `true`
+
 ### bot.pathfinder.doorAnswerMs
 How long the server has to answer a click on a door. A door that has not changed by then counts as refused (`door_refused`): it is not clicked again, and the walk looks for another way.
  * `Default` - `1000`
