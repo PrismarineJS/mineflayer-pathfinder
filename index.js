@@ -28,6 +28,8 @@ function inject (bot) {
   let lastNodeTime = performance.now()
   let returningPos = null
   let stopPathing = false
+  // Sneak is held for a low gap (and let go once the bot is in it)
+  let crouching = false
   const physics = new Physics(bot)
   const lockPlaceBlock = new Lock()
   const lockEquipItem = new Lock()
@@ -205,7 +207,8 @@ function inject (bot) {
     let lastNode = bot.entity.position
     for (let i = 1; i < path.length; i++) {
       const node = path[i]
-      if (Math.abs(node.y - lastNode.y) > 0.5 || node.toBreak.length > 0 || node.toPlace.length > 0 || !physics.canStraightLineBetween(lastNode, node)) {
+      // A crouched step is never cut: the bot walks it, and knows to crouch, from its own point
+      if (Math.abs(node.y - lastNode.y) > 0.5 || node.crouch || path[i - 1].crouch || node.toBreak.length > 0 || node.toPlace.length > 0 || !physics.canStraightLineBetween(lastNode, node)) {
         newPath.push(path[i - 1])
         lastNode = path[i - 1]
       }
@@ -426,6 +429,18 @@ function inject (bot) {
     }
   })
 
+  // Whether the bot stands up where it is but would not a little way towards the next point
+  function sneakInto (p, next) {
+    const height = stateMovements.standingHeight
+    if (!physics.fits(p, height)) return false
+    const dx = next.x - p.x
+    const dz = next.z - p.z
+    const d = Math.sqrt(dx * dx + dz * dz)
+    if (d < 1e-3) return false
+    const k = Math.min(d, 0.6) / d
+    return !physics.fits(new Vec3(p.x + dx * k, Math.max(p.y, next.y), p.z + dz * k), height)
+  }
+
   function monitorMovement () {
     // Test freemotion
     if (stateMovements && stateMovements.allowFreeMotion && stateGoal && stateGoal.entity) {
@@ -617,6 +632,19 @@ function inject (bot) {
     bot.look(Math.atan2(-dx, -dz), 0)
     bot.setControlState('forward', true)
     bot.setControlState('jump', false)
+
+    // Through a low gap: no sprint, no jump. Sneak to get in; once in, the pose stays crouched while
+    // standing does not fit, so the bot lets go and can walk off an edge there.
+    if (nextPoint.crouch) {
+      bot.setControlState('sprint', false)
+      bot.setControlState('sneak', sneakInto(p, nextPoint))
+      crouching = true
+      return
+    }
+    if (crouching) {
+      crouching = false
+      bot.setControlState('sneak', false)
+    }
 
     if (bot.entity.isInWater) {
       if (Math.abs(dx) <= 0.35 && Math.abs(dz) <= 0.35) bot.setControlState('forward', false)
