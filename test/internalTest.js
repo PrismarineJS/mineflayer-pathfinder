@@ -467,6 +467,48 @@ describe('pathfinder util functions', function () {
       await bot.pathfinder.goto(new goals.GoalGetToBlock(targetBlock.x, targetBlock.y, targetBlock.z))
     })
 
+    // Placing the block under the next cell, the bot backs up to the edge of its own, sneaking so it can't step
+    // off, and keeps doing so until the block is there. Once it is, the bot stops sneaking; it must stop backing
+    // up too, or it walks backwards off the edge behind it with nothing to stop it (a long fall on a hillside).
+    it('stops backing up once the block it backed up to the edge to place is there', async function () {
+      this.timeout(10000)
+      const hole = new Vec3(Math.floor(spawnPos.x) + 1, 0, Math.floor(spawnPos.z))
+      const floor = bot.blockAt(hole).stateId
+      bot.world.setBlockStateId(hole, mcData.blocksByName.air.defaultState)
+      const noTowers = new Movements(bot, mcData)
+      noTowers.allow1by1towers = false // so the way up is the jump, placing a block under it first
+      bot.pathfinder.setMovements(noTowers)
+      const { equip, placeBlock } = bot
+      const placing = { started: false, done: false }
+      bot.equip = async () => {}
+      // The server takes a few ticks to answer, and meanwhile the bot drifts from the edge (here, moved back to
+      // the middle of its cell), so it backs up to the edge again while it waits.
+      bot.placeBlock = async () => {
+        placing.started = true
+        bot.entity.position = spawnPos.clone()
+        for (let i = 0; i < 3; i++) await once(bot, 'physicsTick')
+        placing.done = true
+      }
+      try {
+        bot.pathfinder.setGoal(new goals.GoalBlock(hole.x, 2, hole.z))
+        for (let i = 0; i < 100 && !placing.done; i++) await once(bot, 'physicsTick')
+        assert.ok(placing.done, 'the block under the next cell was placed')
+        await once(bot, 'physicsTick')
+        assert.ok(!(bot.controlState.back && !bot.controlState.sneak), 'it backs up only while sneaking')
+        assert.strictEqual(bot.controlState.back, false, 'and it stopped backing up')
+      } finally {
+        // Stopped before the real placeBlock is back: one left waiting on this test's server would hold the lock.
+        bot.pathfinder.setGoal(null)
+        bot.clearControlStates()
+        for (let i = 0; i < 20; i++) await once(bot, 'physicsTick') // settled before the next test
+        bot.equip = equip
+        bot.placeBlock = placeBlock
+        bot.world.setBlockStateId(hole, floor)
+        bot.pathfinder.setMovements(new Movements(bot, mcData))
+        bot.clearControlStates()
+      }
+    })
+
     it('isMoving', function (done) {
       bot.pathfinder.setGoal(new goals.GoalGetToBlock(targetBlock.x, targetBlock.y, targetBlock.z))
       const foo = () => {
