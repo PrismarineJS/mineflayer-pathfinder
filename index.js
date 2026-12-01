@@ -23,6 +23,11 @@ function inject (bot) {
   let path = []
   let pathUpdated = false
   let digging = false
+  // Counts the paths dropped (resetPath): a dig or a placement remembers the count it began under, and once the
+  // path it was for is gone its outcome no longer resets, unlocks or steers anything. Otherwise a placement
+  // that failed after a reset reset the next path too, stopping the dig that path had begun, whose failure
+  // reset the path again.
+  let pathGeneration = 0
   let placing = false
   let placingBlock = null
   let lastNodeTime = performance.now()
@@ -121,6 +126,9 @@ function inject (bot) {
 
   function resetPath (reason, clearStates = true) {
     if (!stopPathing && path.length > 0) bot.emit('path_reset', reason)
+    // A dig or a placement still under way belongs to the path being dropped: what comes of it is no longer
+    // the next path's business (see pathGeneration).
+    pathGeneration++
     path = []
     if (digging) {
       bot.on('diggingAborted', detectDiggingStopped)
@@ -498,10 +506,12 @@ function inject (bot) {
         const tool = bot.pathfinder.bestHarvestTool(block)
         fullStop()
 
+        const generation = pathGeneration
         const digBlock = () => {
           bot.dig(block, true)
             .catch(_ignoreError => {
-              resetPath('dig_error')
+              // A dig stopped because its path was reset is no fault of the path planned since
+              if (generation === pathGeneration) resetPath('dig_error')
             })
             .then(function () {
               lastNodeTime = performance.now()
@@ -555,24 +565,32 @@ function inject (bot) {
       }
       if (canPlace) {
         if (!lockEquipItem.tryAcquire()) return
+        // The placement and the path it is for, kept: the path can be reset and another placement begun
+        // before this one has an answer, and that answer is about this one only.
+        const generation = pathGeneration
+        const toPlace = placingBlock
         bot.equip(block, 'hand')
           .then(function () {
+            // The path was reset meanwhile: resetPath has let go of the locks, and the next path may hold them
+            if (generation !== pathGeneration) return
             lockEquipItem.release()
-            const refBlock = bot.blockAt(new Vec3(placingBlock.x, placingBlock.y, placingBlock.z), false)
+            const refBlock = bot.blockAt(new Vec3(toPlace.x, toPlace.y, toPlace.z), false)
             if (!lockPlaceBlock.tryAcquire()) return
             if (interactableBlocks.includes(refBlock.name)) {
               bot.setControlState('sneak', true)
             }
-            bot.placeBlock(refBlock, new Vec3(placingBlock.dx, placingBlock.dy, placingBlock.dz))
+            bot.placeBlock(refBlock, new Vec3(toPlace.dx, toPlace.dy, toPlace.dz))
               .then(function () {
+                if (generation !== pathGeneration) return
                 // Dont release Sneak if the block placement was not successful
                 bot.setControlState('sneak', false)
-                if (bot.pathfinder.LOSWhenPlacingBlocks && placingBlock.returnPos) returningPos = placingBlock.returnPos.clone()
+                if (bot.pathfinder.LOSWhenPlacingBlocks && toPlace.returnPos) returningPos = toPlace.returnPos.clone()
               })
               .catch(_ignoreError => {
-                resetPath('place_error')
+                if (generation === pathGeneration) resetPath('place_error')
               })
               .then(() => {
+                if (generation !== pathGeneration) return
                 lockPlaceBlock.release()
                 placing = false
                 lastNodeTime = performance.now()

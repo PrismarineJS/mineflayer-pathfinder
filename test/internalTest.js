@@ -467,6 +467,88 @@ describe('pathfinder util functions', function () {
       await bot.pathfinder.goto(new goals.GoalGetToBlock(targetBlock.x, targetBlock.y, targetBlock.z))
     })
 
+    // A placement can still be waiting for its answer when the path it was for is reset (a block changed
+    // nearby, the goal moved). Its failure is about a path that is gone, and must not reset the next one, which
+    // may already be digging or placing a block of its own.
+    it('a placement that fails after its path was reset does not reset the next path', async function () {
+      this.timeout(5000)
+      const { equip, placeBlock } = bot
+      const resets = []
+      const onReset = reason => resets.push(reason)
+      const goal = new goals.GoalBlock(Math.floor(spawnPos.x), spawnPos.y + 2, Math.floor(spawnPos.z))
+      let calls = 0
+      bot.equip = async () => {}
+      bot.placeBlock = async () => {
+        calls++
+        if (calls === 1) {
+          bot.pathfinder.setGoal(goal) // the path is reset while this placement waits for its answer
+          for (let i = 0; i < 3; i++) await once(bot, 'physicsTick')
+          throw new Error('the server refused the block')
+        }
+        await once(bot, 'physicsTick')
+      }
+      bot.on('path_reset', onReset)
+      try {
+        // The bot lands where the test before left it first
+        for (let i = 0; i < 20; i++) await once(bot, 'physicsTick')
+        bot.pathfinder.setGoal(goal)
+        for (let i = 0; i < 100; i++) {
+          if (calls >= 2) break
+          await once(bot, 'physicsTick')
+        }
+        for (let i = 0; i < 5; i++) await once(bot, 'physicsTick')
+        assert.ok(calls >= 1, 'it tried to place')
+        assert.ok(!resets.includes('place_error'), `the old placement reset the new path: ${resets.join(', ')}`)
+      } finally {
+        bot.removeListener('path_reset', onReset)
+        bot.pathfinder.setGoal(null)
+        bot.equip = equip
+        bot.placeBlock = placeBlock
+      }
+    })
+
+    // In the same way, a dig stopped because its path was reset is no fault of the next path.
+    it('a dig stopped by a path reset does not reset the next path', async function () {
+      this.timeout(5000)
+      const { equip, dig, stopDigging } = bot
+      const resets = []
+      const onReset = reason => resets.push(reason)
+      const goal = new goals.GoalBlock(targetBlock.x, targetBlock.y, targetBlock.z)
+      let digs = 0
+      let abort = null
+      bot.equip = async () => {}
+      bot.dig = (block) => new Promise((resolve, reject) => {
+        digs++
+        // Stopped, the dig's failure comes a few ticks later, once the next path has been planned
+        abort = async () => {
+          for (let i = 0; i < 3; i++) await once(bot, 'physicsTick')
+          reject(new Error('Digging aborted'))
+          bot.emit('diggingAborted', block)
+        }
+        if (digs === 1) setImmediate(() => bot.pathfinder.setGoal(goal)) // a reset while the dig is under way
+      })
+      bot.stopDigging = () => { if (abort) { const a = abort; abort = null; a() } }
+      bot.on('path_reset', onReset)
+      try {
+        // The bot lands where the test before left it first
+        for (let i = 0; i < 20; i++) await once(bot, 'physicsTick')
+        bot.pathfinder.setGoal(goal)
+        for (let i = 0; i < 100; i++) {
+          if (digs >= 1) break
+          await once(bot, 'physicsTick')
+        }
+        for (let i = 0; i < 10; i++) await once(bot, 'physicsTick')
+        assert.ok(digs >= 1, 'it began to dig')
+        assert.ok(!resets.includes('dig_error'), `the stopped dig reset the new path: ${resets.join(', ')}`)
+      } finally {
+        bot.removeListener('path_reset', onReset)
+        bot.pathfinder.setGoal(null)
+        bot.equip = equip
+        bot.dig = dig
+        bot.stopDigging = stopDigging
+      }
+    })
+
     it('isMoving', function (done) {
       bot.pathfinder.setGoal(new goals.GoalGetToBlock(targetBlock.x, targetBlock.y, targetBlock.z))
       const foo = () => {
