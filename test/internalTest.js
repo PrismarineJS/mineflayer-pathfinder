@@ -466,10 +466,17 @@ describe('pathfinder util functions', function () {
         return getNeighbors.apply(this, args)
       }
       let partsWhileDigging = 0
-      let highest = -Infinity
+      // Each update hands back the same node objects; a node must never go up between one update and the next.
+      // (A route may well climb, over a block it places or along the top of a wall it has dug into: that is
+      // a node planned up there, not one moved up.)
+      const lastY = new WeakMap()
+      const raised = []
       const onUpdate = r => {
         if (r.status === 'partial' && dug > 0) partsWhileDigging++
-        for (const node of r.path) highest = Math.max(highest, node.y)
+        for (const node of r.path) {
+          if (lastY.has(node) && node.y > lastY.get(node) + 0.5) raised.push(`${node.x},${lastY.get(node)},${node.z} to y ${node.y}`)
+          lastY.set(node, node.y)
+        }
       }
       bot.on('path_update', onUpdate)
       try {
@@ -477,7 +484,7 @@ describe('pathfinder util functions', function () {
         await Promise.race([bot.pathfinder.goto(goal), new Promise((resolve, reject) => setTimeout(() => reject(new Error('never got through the wall')), 12000))])
         assert.ok(dug >= 1, 'it dug its way through')
         assert.ok(partsWhileDigging > 0, 'the route came in parts while it dug')
-        assert.ok(highest < 2, `every node stays on the floor (one was put at y ${highest})`)
+        assert.deepStrictEqual(raised, [], 'no node is moved up while its block is dug')
       } finally {
         bot.removeListener('path_update', onUpdate)
         bot.pathfinder.setGoal(null)
