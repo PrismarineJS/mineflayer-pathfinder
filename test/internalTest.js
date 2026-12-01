@@ -435,6 +435,69 @@ describe('pathfinder util functions', function () {
       setTimeout(() => done())
     })
 
+    // A long search sends the route in parts, each one run through the same pass that puts every node on the
+    // spot to stand on. A node whose block is being dug is still filled to the top while its dig is under way,
+    // and must not be put on top of that block: each later part raised it again, a block at a time, and once
+    // the dig was done the bot was sent up into the rock, where it stood until the search timed out.
+    it('keeps a node on its own floor while its block is being dug', async function () {
+      this.timeout(15000)
+      const wall = []
+      for (let z = 0; z < 16; z++) for (let y = 1; y <= 3; y++) wall.push(new Vec3(Math.floor(spawnPos.x) + 2, y, z))
+      const before = [...wall, targetBlock].map(pos => [pos, bot.blockAt(pos).stateId])
+      for (const pos of wall) bot.world.setBlockStateId(pos, mcData.blocksByName.dirt.defaultState)
+      const { dig, equip } = bot
+      const { tickTimeout } = bot.pathfinder
+      bot.equip = async () => {}
+      let dug = 0
+      bot.dig = async (block) => {
+        for (let i = 0; i < 6; i++) await once(bot, 'physicsTick')
+        dug++
+        bot.world.setBlockStateId(block.position, mcData.blocksByName.air.defaultState)
+        bot.emit('diggingCompleted', bot.blockAt(block.position))
+      }
+      // A search a sliver at a time, so the route comes in parts while the bot digs. Each step of the search is
+      // made a little slow as well, or on a fast machine the whole search fits in one sliver.
+      bot.pathfinder.tickTimeout = 1
+      const { movements } = bot.pathfinder
+      const { getNeighbors } = movements
+      movements.getNeighbors = function (...args) {
+        const until = performance.now() + 0.1
+        while (performance.now() < until);
+        return getNeighbors.apply(this, args)
+      }
+      let partsWhileDigging = 0
+      // Each update hands back the same node objects; a node must never go up between one update and the next.
+      // (A route may well climb, over a block it places or along the top of a wall it has dug into: that is
+      // a node planned up there, not one moved up.)
+      const lastY = new WeakMap()
+      const raised = []
+      const onUpdate = r => {
+        if (r.status === 'partial' && dug > 0) partsWhileDigging++
+        for (const node of r.path) {
+          if (lastY.has(node) && node.y > lastY.get(node) + 0.5) raised.push(`${node.x},${lastY.get(node)},${node.z} to y ${node.y}`)
+          lastY.set(node, node.y)
+        }
+      }
+      bot.on('path_update', onUpdate)
+      try {
+        const goal = new goals.GoalBlock(Math.floor(spawnPos.x) + 4, 1, Math.floor(spawnPos.z))
+        await Promise.race([bot.pathfinder.goto(goal), new Promise((resolve, reject) => setTimeout(() => reject(new Error('never got through the wall')), 12000))])
+        assert.ok(dug >= 1, 'it dug its way through')
+        assert.ok(partsWhileDigging > 0, 'the route came in parts while it dug')
+        assert.deepStrictEqual(raised, [], 'no node is moved up while its block is dug')
+      } finally {
+        bot.removeListener('path_update', onUpdate)
+        bot.pathfinder.setGoal(null)
+        bot.pathfinder.tickTimeout = tickTimeout
+        movements.getNeighbors = getNeighbors
+        bot.dig = dig
+        bot.equip = equip
+        for (const [pos, state] of before) bot.world.setBlockStateId(pos, state)
+        bot.clearControlStates()
+        for (let i = 0; i < 20; i++) await once(bot, 'physicsTick')
+      }
+    })
+
     it('Goto', async function () {
       this.timeout(3000)
       this.slow(1500)
