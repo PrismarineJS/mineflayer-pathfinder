@@ -566,6 +566,9 @@ function inject (bot) {
             bot.placeBlock(refBlock, new Vec3(placingBlock.dx, placingBlock.dy, placingBlock.dz))
               .then(function () {
                 // Dont release Sneak if the block placement was not successful
+                // Stop backing up to the edge first (moveToEdge keeps pressing back while the placement is in
+                // flight): back held without sneak walks the bot off the edge behind it.
+                bot.setControlState('back', false)
                 bot.setControlState('sneak', false)
                 if (bot.pathfinder.LOSWhenPlacingBlocks && placingBlock.returnPos) returningPos = placingBlock.returnPos.clone()
               })
