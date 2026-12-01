@@ -435,6 +435,53 @@ describe('pathfinder util functions', function () {
       setTimeout(() => done())
     })
 
+    // A long search sends the route in parts, each one run through the same pass that puts every node on the
+    // spot to stand on. A node whose block is being dug is still filled to the top while its dig is under way,
+    // and must not be put on top of that block: each later part raised it again, a block at a time, and once
+    // the dig was done the bot was sent up into the rock, where it stood until the search timed out.
+    it('keeps a node on its own floor while its block is being dug', async function () {
+      this.timeout(15000)
+      const wall = []
+      for (let z = 0; z < 16; z++) for (let y = 1; y <= 3; y++) wall.push(new Vec3(Math.floor(spawnPos.x) + 2, y, z))
+      const before = [...wall, targetBlock].map(pos => [pos, bot.blockAt(pos).stateId])
+      for (const pos of wall) bot.world.setBlockStateId(pos, mcData.blocksByName.dirt.defaultState)
+      const { dig, equip } = bot
+      const { tickTimeout } = bot.pathfinder
+      bot.equip = async () => {}
+      let dug = 0
+      bot.dig = async (block) => {
+        for (let i = 0; i < 6; i++) await once(bot, 'physicsTick')
+        dug++
+        bot.world.setBlockStateId(block.position, mcData.blocksByName.air.defaultState)
+        bot.emit('diggingCompleted', bot.blockAt(block.position))
+      }
+      // A search a sliver at a time, so the route comes in parts while the bot digs.
+      bot.pathfinder.tickTimeout = 1
+      let partsWhileDigging = 0
+      let highest = -Infinity
+      const onUpdate = r => {
+        if (r.status === 'partial' && dug > 0) partsWhileDigging++
+        for (const node of r.path) highest = Math.max(highest, node.y)
+      }
+      bot.on('path_update', onUpdate)
+      try {
+        const goal = new goals.GoalBlock(Math.floor(spawnPos.x) + 4, 1, Math.floor(spawnPos.z))
+        await Promise.race([bot.pathfinder.goto(goal), new Promise((resolve, reject) => setTimeout(() => reject(new Error('never got through the wall')), 12000))])
+        assert.ok(dug >= 1, 'it dug its way through')
+        assert.ok(partsWhileDigging > 0, 'the route came in parts while it dug')
+        assert.ok(highest < 2, `every node stays on the floor (one was put at y ${highest})`)
+      } finally {
+        bot.removeListener('path_update', onUpdate)
+        bot.pathfinder.setGoal(null)
+        bot.pathfinder.tickTimeout = tickTimeout
+        bot.dig = dig
+        bot.equip = equip
+        for (const [pos, state] of before) bot.world.setBlockStateId(pos, state)
+        bot.clearControlStates()
+        for (let i = 0; i < 20; i++) await once(bot, 'physicsTick')
+      }
+    })
+
     it('Goto', async function () {
       this.timeout(3000)
       this.slow(1500)

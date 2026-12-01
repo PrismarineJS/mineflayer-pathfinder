@@ -187,6 +187,14 @@ function inject (bot) {
         continue
       }
       let np = getPositionOnTopOf(b)
+      // A node whose own cell is still filled to the top has no spot to stand on yet: its last block is being
+      // dug (toBreak is emptied as each dig starts, before the block is gone), or a block was put there since
+      // the route was planned. The top of that block is the cell above, and every later partial path update
+      // runs this pass on the same nodes again, raising the node another block each time: once the dig was
+      // done, the bot was sent to a spot several blocks up inside the rock and stood still until the search
+      // timed out. So it is left as it is, with the nodes after it, as for a node with digging still to do,
+      // until a later pass finds the cell open. (A ladder fills its cell to the top too, but is climbed in.)
+      if (np && np.y >= b.position.y + 1 && !(stateMovements && stateMovements.climbables.has(b.type))) break
       if (np === null) np = getPositionOnTopOf(bot.blockAt(new Vec3(curPoint.x, curPoint.y - 1, curPoint.z)))
       if (np) {
         curPoint.x = np.x
