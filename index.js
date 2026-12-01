@@ -128,6 +128,10 @@ function inject (bot) {
       bot.stopDigging()
     }
     placing = false
+    // A walk back to the middle of the cell after placing a block belongs to the path being dropped: kept,
+    // it would run before anything else on every tick, the new goal would never be planned, and with no goal
+    // at all the bot would still walk.
+    returningPos = null
     pathUpdated = false
     astarContext = null
     lockEquipItem.release()
@@ -401,6 +405,7 @@ function inject (bot) {
     stopPathing = false
     stateGoal = null
     path = []
+    returningPos = null
     bot.emit('path_stop')
     fullStop()
   }
@@ -459,6 +464,11 @@ function inject (bot) {
     }
 
     if (bot.pathfinder.LOSWhenPlacingBlocks && returningPos) {
+      // A bot that can't get back (it slipped off the edge, say) is stuck like on any other step.
+      if (performance.now() - lastNodeTime > 3500) {
+        resetPath('stuck')
+        return
+      }
       if (!moveToBlock(returningPos)) return
       returningPos = null
     }
