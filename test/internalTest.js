@@ -467,6 +467,66 @@ describe('pathfinder util functions', function () {
       await bot.pathfinder.goto(new goals.GoalGetToBlock(targetBlock.x, targetBlock.y, targetBlock.z))
     })
 
+    // A jump up onto a cell with nothing under it: the bot places the block under that cell from the edge of
+    // its own, then walks back to the middle of its cell before it jumps. Here it can't get back: once the
+    // block is placed, it is moved into a pit with walls two blocks high (as if it slipped off the edge).
+    async function placeThenCantGetBack (andThen) {
+      const hole = new Vec3(Math.floor(spawnPos.x) + 1, 0, Math.floor(spawnPos.z))
+      const changed = [[hole, mcData.blocksByName.air.defaultState]]
+      for (let x = 1; x <= 3; x++) {
+        for (let z = 1; z <= 3; z++) {
+          if (x === 2 && z === 2) continue
+          for (let y = 1; y <= 2; y++) changed.push([new Vec3(x, y, z), mcData.blocksByName.stone.defaultState])
+        }
+      }
+      const before = changed.map(([pos]) => [pos, bot.blockAt(pos).stateId])
+      for (const [pos, state] of changed) bot.world.setBlockStateId(pos, state)
+      const noTowers = new Movements(bot, mcData)
+      noTowers.allow1by1towers = false // so the way up is the jump, not a pillar
+      bot.pathfinder.setMovements(noTowers)
+      const { equip, placeBlock } = bot
+      const placing = { done: false }
+      bot.equip = async () => {}
+      bot.placeBlock = async () => { placing.done = true }
+      try {
+        bot.pathfinder.setGoal(new goals.GoalBlock(hole.x, 2, hole.z))
+        for (let i = 0; i < 100 && !placing.done; i++) await once(bot, 'physicsTick')
+        assert.ok(placing.done, 'the block under the next cell was placed')
+        await once(bot, 'physicsTick')
+        bot.entity.position = new Vec3(2.5, 1, 2.5)
+        bot.entity.velocity = new Vec3(0, 0, 0)
+        await andThen()
+      } finally {
+        bot.equip = equip
+        bot.placeBlock = placeBlock
+        for (const [pos, state] of before) bot.world.setBlockStateId(pos, state)
+        bot.pathfinder.setMovements(new Movements(bot, mcData))
+      }
+    }
+    const within = (ms, promise, what) => Promise.race([promise, new Promise((resolve, reject) => setTimeout(() => reject(new Error(what)), ms))])
+
+    it('a new goal ends the walk back after placing, and the bot plans again', async function () {
+      this.timeout(10000)
+      await placeThenCantGetBack(async () => {
+        bot.pathfinder.setGoal(null)
+        for (let i = 0; i < 5; i++) await once(bot, 'physicsTick')
+        assert.strictEqual(bot.controlState.forward, false, 'no goal, no walking')
+        const planned = once(bot, 'path_update')
+        bot.pathfinder.setGoal(new goals.GoalGetToBlock(targetBlock.x, targetBlock.y, targetBlock.z))
+        const [result] = await within(2000, planned, 'the new goal was never planned')
+        assert.ok(result.path.length > 0)
+      })
+    })
+
+    it('a walk back after placing that gets nowhere is given up as stuck', async function () {
+      this.timeout(10000)
+      await placeThenCantGetBack(async () => {
+        const [reason] = await within(6000, once(bot, 'path_reset'), 'never given up')
+        assert.strictEqual(reason, 'stuck')
+        await within(2000, once(bot, 'path_update'), 'not planned again')
+      })
+    })
+
     it('isMoving', function (done) {
       bot.pathfinder.setGoal(new goals.GoalGetToBlock(targetBlock.x, targetBlock.y, targetBlock.z))
       const foo = () => {
