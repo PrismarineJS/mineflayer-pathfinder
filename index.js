@@ -348,6 +348,14 @@ function inject (bot) {
     const blockX = Math.floor(bot.entity.position.x) + 0.5
     const blockZ = Math.floor(bot.entity.position.z) + 0.5
 
+    // Only over ground: a bot on its feet with nothing under the middle of its block is held up by the block
+    // beside it, as it is when it sneaks to the rim of a ledge to place a block beyond it. Moved to the middle it
+    // would fall.
+    if (bot.entity.onGround) {
+      const under = bot.blockAt(new Vec3(blockX, bot.entity.position.y - 0.01, blockZ))
+      if (!under || under.boundingBox !== 'block') return
+    }
+
     // Make sure our bounding box don't collide with neighboring blocks
     // otherwise recenter the position
     if (Math.abs(bot.entity.position.x - blockX) > 0.2) { bot.entity.position.x = blockX }
