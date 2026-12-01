@@ -455,8 +455,16 @@ describe('pathfinder util functions', function () {
         bot.world.setBlockStateId(block.position, mcData.blocksByName.air.defaultState)
         bot.emit('diggingCompleted', bot.blockAt(block.position))
       }
-      // A search a sliver at a time, so the route comes in parts while the bot digs.
+      // A search a sliver at a time, so the route comes in parts while the bot digs. Each step of the search is
+      // made a little slow as well, or on a fast machine the whole search fits in one sliver.
       bot.pathfinder.tickTimeout = 1
+      const { movements } = bot.pathfinder
+      const { getNeighbors } = movements
+      movements.getNeighbors = function (...args) {
+        const until = performance.now() + 0.1
+        while (performance.now() < until);
+        return getNeighbors.apply(this, args)
+      }
       let partsWhileDigging = 0
       let highest = -Infinity
       const onUpdate = r => {
@@ -474,6 +482,7 @@ describe('pathfinder util functions', function () {
         bot.removeListener('path_update', onUpdate)
         bot.pathfinder.setGoal(null)
         bot.pathfinder.tickTimeout = tickTimeout
+        movements.getNeighbors = getNeighbors
         bot.dig = dig
         bot.equip = equip
         for (const [pos, state] of before) bot.world.setBlockStateId(pos, state)
