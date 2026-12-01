@@ -128,6 +128,8 @@ function inject (bot) {
       bot.stopDigging()
     }
     placing = false
+    // A walk to the middle of the cell before a pillar belongs to the path being dropped
+    centring = false
     pathUpdated = false
     astarContext = null
     lockEquipItem.release()
@@ -354,6 +356,33 @@ function inject (bot) {
     if (Math.abs(bot.entity.position.z - blockZ) > 0.2) { bot.entity.position.z = blockZ }
   }
 
+  // A pillar goes up from the middle of its cell. From near the edge the bot's body reaches into the next column,
+  // and a block over that column at head height stops the jump a fifth of a block up: high enough to place, not
+  // high enough to be out of the way of the block, so the server refuses it and the bot never gets up. A stop
+  // doesn't settle it: on Java it moves the bot to the middle of the cell it stands in, which after a step up onto
+  // the edge of the next block is the cell it came from, and on Bedrock it doesn't move the bot at all. So the bot
+  // walks there, sneaking so it doesn't overshoot, before it jumps. Returns true once the bot's body is inside the
+  // cell.
+  let centring = false
+  function moveToMiddle (cell) {
+    const dx = cell.x + 0.5 - bot.entity.position.x
+    const dz = cell.z + 0.5 - bot.entity.position.z
+    if (!bot.entity.onGround || (Math.abs(dx) <= 0.2 && Math.abs(dz) <= 0.2)) {
+      if (centring) {
+        centring = false
+        bot.setControlState('forward', false)
+        bot.setControlState('sneak', false)
+      }
+      return true
+    }
+    centring = true
+    bot.setControlState('jump', false)
+    bot.look(Math.atan2(-dx, -dz), bot.entity.pitch)
+    bot.setControlState('sneak', true)
+    bot.setControlState('forward', true)
+    return false
+  }
+
   function moveToEdge (refBlock, edge) {
     // If allowed turn instantly should maybe be a bot option
     const allowInstantTurn = false
@@ -550,6 +579,7 @@ function inject (bot) {
       }
       let canPlace = true
       if (placingBlock.jump) {
+        if (!moveToMiddle(placingBlock)) return
         bot.setControlState('jump', true)
         canPlace = placingBlock.y + 1 < bot.entity.position.y
       }
