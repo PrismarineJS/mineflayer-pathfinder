@@ -173,7 +173,16 @@ function inject (bot) {
       // A useOne (open a gate/door on the way through) is a click, not a placement:
       // it must not stop the pass, or this node and every one after it keep their
       // raw corner coordinates and the executor steers into the frame
-      if (curPoint.toBreak.length > 0 || curPoint.toPlace.some(p => !p.useOne)) break
+      // A dig node cannot go through getPositionOnTopOf while its block is still
+      // there. Center it on the block and keep the pass going so later nodes are
+      // centered too; stopping here leaves them on raw search corners (#408).
+      if (curPoint.toBreak.length > 0) {
+        curPoint.x = Math.floor(curPoint.x) + 0.5
+        curPoint.z = Math.floor(curPoint.z) + 0.5
+        continue
+      }
+      // A real placement keeps its search coordinates, but must not stop the pass.
+      if (curPoint.toPlace.some(p => !p.useOne)) continue
       const b = bot.blockAt(new Vec3(curPoint.x, curPoint.y, curPoint.z))
       // An openable block is a doorway: its node is the floor centre. getPositionOnTopOf
       // would put it on top of the swung-open leaf (offset ~0.9 and a block up), which
