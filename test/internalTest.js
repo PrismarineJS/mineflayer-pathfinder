@@ -460,6 +460,68 @@ describe('pathfinder util functions', function () {
       }
     })
 
+    // A long search sends the route in parts, and each part goes through the same pass that puts every node on the
+    // spot to stand on, over and over on the same node objects. A node with nothing to stand on in its cell or under
+    // it (the floor the search planned over is gone) is put a block lower. That must happen once: lowered again on
+    // each later part, the node sank a block at a time, the bot was taken to be past it, and the walk went on to the
+    // next step, which began by digging out the block under the bot.
+    it('lowers a node over air only once, however many parts the route comes in', async function () {
+      this.timeout(10000)
+      const hole = new Vec3(Math.floor(spawnPos.x), 0, Math.floor(spawnPos.z) + 4)
+      const floor = bot.blockAt(hole).stateId
+      const inChunk = new Vec3(hole.x & 15, hole.y, hole.z & 15)
+      const { tickTimeout } = bot.pathfinder
+      const { setControlState } = bot
+      // The bot stays where it is: what is looked at is the route, not the walk.
+      bot.setControlState = () => {}
+      // A search a sliver at a time, so the route keeps coming in parts. Each step of the search is made a little
+      // slow as well, or on a fast machine the whole search fits in one sliver.
+      bot.pathfinder.tickTimeout = 1
+      const { movements } = bot.pathfinder
+      const { getNeighbors } = movements
+      movements.getNeighbors = function (...args) {
+        const until = performance.now() + 0.1
+        while (performance.now() < until);
+        return getNeighbors.apply(this, args)
+      }
+      let holeMade = false
+      let partsAfter = 0
+      const sunk = []
+      const onUpdate = r => {
+        if (holeMade) partsAfter++
+        for (const node of r.path) {
+          const cellY = Number(node.hash.split(',')[1])
+          if (node.y < cellY - 1) sunk.push(`${node.hash} at y ${node.y}`)
+        }
+        // Once the route goes over the cell, its floor goes, without a block update: the search has
+        // already planned over it, as over a world that has changed since it looked.
+        if (!holeMade && r.path.some(node => node.hash === `${hole.x},1,${hole.z}`)) {
+          bot.world.getColumnAt(hole).setBlockStateId(inChunk, mcData.blocksByName.air.defaultState)
+          holeMade = true
+        }
+      }
+      bot.on('path_update', onUpdate)
+      try {
+        // A goal past the edge of the only chunk there is: the search goes on, and the route comes in parts.
+        bot.pathfinder.setGoal(new goals.GoalBlock(hole.x, 1, 40))
+        for (let i = 0; i < 200; i++) {
+          if (partsAfter >= 10) break
+          await once(bot, 'physicsTick')
+        }
+        assert.ok(holeMade, 'the route went over the cell')
+        assert.ok(partsAfter >= 10, `the route came in parts after its floor went (${partsAfter})`)
+        assert.deepStrictEqual([...new Set(sunk)], [], 'no node is put more than a block under its cell')
+      } finally {
+        bot.removeListener('path_update', onUpdate)
+        bot.pathfinder.setGoal(null)
+        bot.pathfinder.tickTimeout = tickTimeout
+        movements.getNeighbors = getNeighbors
+        bot.setControlState = setControlState
+        bot.world.getColumnAt(hole).setBlockStateId(inChunk, floor)
+        bot.clearControlStates()
+      }
+    })
+
     it('stop() while the bot is not pathing does not abort the next goal', async function () {
       this.timeout(3000)
       this.slow(1500)
