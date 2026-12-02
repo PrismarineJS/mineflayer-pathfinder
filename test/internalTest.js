@@ -467,6 +467,43 @@ describe('pathfinder util functions', function () {
       await bot.pathfinder.goto(new goals.GoalGetToBlock(targetBlock.x, targetBlock.y, targetBlock.z))
     })
 
+    // A pillar goes up from the middle of its cell. A bot standing near the edge of its cell has its body in the
+    // next column too, and a block over that column at head height stops its jump a fifth of a block up: high
+    // enough for the pathfinder to place, too low to be out of the way of the block it places, so the server
+    // refuses it, the path is planned again from the same spot, and the bot never gets up.
+    it('builds a pillar from the middle of its cell, not from where it stands', async function () {
+      this.timeout(10000)
+      const cell = new Vec3(Math.floor(spawnPos.x), 1, Math.floor(spawnPos.z))
+      const overhang = cell.offset(0, 2, 1) // over the next column, at the height of the bot's head
+      bot.world.setBlockStateId(overhang, mcData.blocksByName.stone.defaultState)
+      const { equip, placeBlock } = bot
+      const placed = { at: null }
+      bot.equip = async () => {}
+      bot.placeBlock = async () => { placed.at = bot.entity.position.clone(); bot.pathfinder.setGoal(null) }
+      try {
+        bot.pathfinder.setGoal(new goals.GoalBlock(cell.x, 2, cell.z)) // on top of a block in its own cell
+        // Setting a goal stops the bot first, and a stop moves it to the middle of the cell it stands in. A bot
+        // that has just stepped up onto the edge of this cell stands mostly over the cell it came from, and is
+        // moved there instead. Put where such a step leaves it, after the stop:
+        await once(bot, 'physicsTick')
+        bot.entity.position = new Vec3(cell.x + 0.5, 1, cell.z + 0.92) // its body reaches under the overhang
+        bot.entity.velocity = new Vec3(0, 0, 0)
+        bot.entity.onGround = true
+        bot.clearControlStates() // standing there, not yet jumping
+        bot.jumpQueued = false
+        for (let i = 0; i < 100 && !placed.at; i++) await once(bot, 'physicsTick')
+        assert.ok(placed.at, 'it placed the block')
+        assert.ok(Math.abs(placed.at.x - cell.x - 0.5) <= 0.2 && Math.abs(placed.at.z - cell.z - 0.5) <= 0.2,
+          `it placed from ${placed.at}, with its body out of the cell`)
+        assert.ok(placed.at.y >= 1.4, `it placed with its feet at ${placed.at.y}: its jump was stopped`)
+      } finally {
+        bot.equip = equip
+        bot.placeBlock = placeBlock
+        bot.world.setBlockStateId(overhang, mcData.blocksByName.air.defaultState)
+        bot.clearControlStates()
+      }
+    })
+
     it('isMoving', function (done) {
       bot.pathfinder.setGoal(new goals.GoalGetToBlock(targetBlock.x, targetBlock.y, targetBlock.z))
       const foo = () => {
