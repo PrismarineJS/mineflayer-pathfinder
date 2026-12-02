@@ -508,6 +508,82 @@ describe('pathfinder util functions', function () {
       }
       bot.on('physicTick', foo)
     })
+
+    // A long search sends the route in parts, and each part can begin with a different step. A part that begins
+    // with a dig, coming while the block of an earlier part's step is still being placed, started the dig at once:
+    // the pickaxe went into the hand the placement was about to click with. Climbing out of a shaft in solid
+    // ground, where building a pillar up and digging a stair aside cost about the same, every block of the pillar
+    // was lost that way and the path reset after it.
+    it('does not start a dig while a block is being placed', async function () {
+      this.timeout(15000)
+      const x = Math.floor(spawnPos.x)
+      const z = Math.floor(spawnPos.z)
+      // Solid dirt all round and over the bot, standing at the bottom of a shaft two blocks deep
+      const filled = []
+      for (let dx = -2; dx <= 2; dx++) {
+        for (let dz = -2; dz <= 2; dz++) {
+          for (let y = 1; y <= 7; y++) {
+            if (dx === 0 && dz === 0 && y <= 2) continue
+            filled.push(new Vec3(x + dx, y, z + dz))
+          }
+        }
+      }
+      const before = [...filled, targetBlock].map(pos => [pos, bot.blockAt(pos).stateId])
+      for (const pos of filled) bot.world.setBlockStateId(pos, mcData.blocksByName.dirt.defaultState)
+      const { dig, equip, placeBlock } = bot
+      const { tickTimeout } = bot.pathfinder
+      let placingNow = false
+      let placed = 0
+      let dug = 0
+      const digsWhilePlacing = []
+      bot.equip = async () => {}
+      bot.dig = async (block) => {
+        if (placingNow) digsWhilePlacing.push(block.position.toString())
+        for (let i = 0; i < 4; i++) await once(bot, 'physicsTick')
+        dug++
+        bot.world.setBlockStateId(block.position, mcData.blocksByName.air.defaultState)
+        bot.emit('diggingCompleted', bot.blockAt(block.position))
+      }
+      // A placement takes a few ticks, as one waiting for the jump to clear the cell does
+      bot.placeBlock = async (refBlock, face) => {
+        placingNow = true
+        try {
+          for (let i = 0; i < 6; i++) await once(bot, 'physicsTick')
+          bot.world.setBlockStateId(refBlock.position.plus(face), mcData.blocksByName.dirt.defaultState)
+          placed++
+        } finally {
+          placingNow = false
+        }
+      }
+      // A search a sliver at a time, so the route comes in parts while the bot works
+      bot.pathfinder.tickTimeout = 1
+      const { movements } = bot.pathfinder
+      const { getNeighbors } = movements
+      movements.getNeighbors = function (...args) {
+        const until = performance.now() + 0.1
+        while (performance.now() < until);
+        return getNeighbors.apply(this, args)
+      }
+      try {
+        bot.pathfinder.setGoal(new goals.GoalBlock(x, 6, z))
+        for (let i = 0; i < 400; i++) {
+          if (placed >= 3) break
+          await once(bot, 'physicsTick')
+        }
+        assert.ok(placed >= 1 && dug >= 1, `it built and dug its way up (${placed} placed, ${dug} dug)`)
+        assert.deepStrictEqual(digsWhilePlacing, [], 'no dig began while a block was being placed')
+      } finally {
+        bot.pathfinder.setGoal(null)
+        bot.pathfinder.tickTimeout = tickTimeout
+        movements.getNeighbors = getNeighbors
+        bot.dig = dig
+        bot.equip = equip
+        bot.placeBlock = placeBlock
+        for (const [pos, state] of before) bot.world.setBlockStateId(pos, state)
+        bot.clearControlStates()
+        for (let i = 0; i < 20; i++) await once(bot, 'physicsTick')
+      }
+    })
   })
 
   it('bestHarvestTool', function () {

@@ -489,8 +489,9 @@ function inject (bot) {
     let nextPoint = path[0]
     const p = bot.entity.position
 
-    // Handle digging
-    if (digging || nextPoint.toBreak.length > 0) {
+    // Handle digging. Not while a block is being placed: while a search is still running, the next part of the
+    // route can begin with a different step, and a dig begun then would take the hand the placement clicks with
+    if (digging || (!placing && nextPoint.toBreak.length > 0)) {
       if (!digging && bot.entity.onGround) {
         digging = true
         const b = nextPoint.toBreak.shift()
