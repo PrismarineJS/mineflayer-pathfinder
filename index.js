@@ -516,6 +516,11 @@ function inject (bot) {
             .catch(_ignoreError => {})
             .then(() => digBlock())
         }
+      } else if (!digging) {
+        // Waiting to be on the ground before the dig: let go of the keys. A bot that was swimming when its route
+        // changed to one that starts with a dig still held jump from its last stroke, and floated at the surface
+        // without ever landing: it never dug, and under a roof of ice it drowned there.
+        bot.clearControlStates()
       }
       return
     }

@@ -508,6 +508,52 @@ describe('pathfinder util functions', function () {
       }
       bot.on('physicTick', foo)
     })
+
+    // A route can change while the bot swims, to one whose first step digs. The dig waits for the bot to be on the
+    // ground, and a bot holding jump from its last stroke floats and never lands.
+    it('a bot in water lets go of jump to land and dig the first step of its route', async function () {
+      this.timeout(10000)
+      const x = Math.floor(spawnPos.x)
+      const z = Math.floor(spawnPos.z)
+      // A pool one block wide and two deep under a ceiling, closed all round, with dirt to dig through to the goal
+      const cells = []
+      for (let dx = -1; dx <= 2; dx++) {
+        for (let dz = -1; dz <= 1; dz++) {
+          for (let y = 1; y <= 3; y++) cells.push(new Vec3(x + dx, y, z + dz))
+        }
+      }
+      const before = cells.map(pos => [pos, bot.blockAt(pos).stateId])
+      for (const pos of cells) bot.world.setBlockStateId(pos, mcData.blocksByName.dirt.defaultState)
+      for (const y of [1, 2]) bot.world.setBlockStateId(new Vec3(x, y, z), mcData.blocksByName.water.defaultState)
+      bot.world.setBlockStateId(new Vec3(x + 2, 1, z), mcData.blocksByName.air.defaultState)
+      bot.world.setBlockStateId(new Vec3(x + 2, 2, z), mcData.blocksByName.air.defaultState)
+      // The dirt to dig is beside the water, and letting it flow out is fine here
+      const { movements } = bot.pathfinder
+      const { dontCreateFlow } = movements
+      movements.dontCreateFlow = false
+      try {
+        bot.entity.position = new Vec3(x + 0.5, 1, z + 0.5)
+        // Swimming up, as the walk does in water
+        bot.setControlState('jump', true)
+        for (let i = 0; i < 20; i++) await once(bot, 'physicsTick')
+        assert.ok(!bot.entity.onGround && bot.entity.isInWater, 'the bot floats in the pool')
+        // Setting a goal lets go of the keys; a new part of a route, or a path dropped for a block update, doesn't.
+        // The stroke still held is pressed again here, as the walk had it when the route changed.
+        bot.pathfinder.setGoal(new goals.GoalBlock(x + 2, 1, z))
+        bot.setControlState('jump', true)
+        let mining = false
+        for (let i = 0; i < 100 && !mining; i++) {
+          await once(bot, 'physicsTick')
+          mining = bot.pathfinder.isMining()
+        }
+        assert.ok(mining, `it began to dig (at ${bot.entity.position}, jump ${bot.getControlState('jump')})`)
+      } finally {
+        bot.pathfinder.setGoal(null)
+        bot.clearControlStates()
+        movements.dontCreateFlow = dontCreateFlow
+        for (const [pos, state] of before) bot.world.setBlockStateId(pos, state)
+      }
+    })
   })
 
   it('bestHarvestTool', function () {
