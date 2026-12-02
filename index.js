@@ -222,7 +222,7 @@ function inject (bot) {
       const node = path[i]
       if (node.toBreak.length !== 0 || node.toPlace.length !== 0) break
       const dist = bot.entity.position.distanceSquared(node)
-      if (dist < minDistance) {
+      if (dist <= minDistance) {
         minDistance = dist
         minI = i
       }
