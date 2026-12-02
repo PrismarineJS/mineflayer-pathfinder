@@ -478,6 +478,51 @@ describe('pathfinder util functions', function () {
       bot.on('physicTick', foo)
     })
 
+    // A route is planned over the blocks as the search found them, and a block it was to dig can be gone by the time
+    // the bot gets there: dug by someone else, fallen, or never there, where the movements were told of a block the
+    // world doesn't have. Digging air failed and dropped the whole path to plan again, or, where the server
+    // answers nothing for it, never finished.
+    it('a block to dig that is already gone is passed by, not a reason to plan again', async function () {
+      this.timeout(10000)
+      const x = Math.floor(spawnPos.x)
+      const z = Math.floor(spawnPos.z)
+      // A corridor one block wide, so the way ahead is straight through
+      const walls = []
+      for (let dx = -1; dx <= 4; dx++) {
+        for (let y = 1; y <= 2; y++) walls.push(new Vec3(x + dx, y, z - 1), new Vec3(x + dx, y, z + 1))
+      }
+      const before = walls.map(pos => [pos, bot.blockAt(pos).stateId])
+      for (const pos of walls) bot.world.setBlockStateId(pos, mcData.blocksByName.dirt.defaultState)
+      // The movements take the open cell a block ahead at head height for dirt, as one of the walls is
+      const gone = new Vec3(x + 1, 2, z)
+      const like = new Vec3(x + 1, 2, z + 1)
+      const { movements } = bot.pathfinder
+      const { getBlock } = movements
+      movements.getBlock = function (pos, dx, dy, dz) {
+        if (pos && gone.equals(new Vec3(pos.x + dx, pos.y + dy, pos.z + dz))) {
+          const block = getBlock.call(this, like, 0, 0, 0)
+          block.position = gone.clone()
+          return block
+        }
+        return getBlock.call(this, pos, dx, dy, dz)
+      }
+      const resets = []
+      const onReset = reason => resets.push(reason)
+      bot.on('path_reset', onReset)
+      try {
+        bot.pathfinder.setGoal(new goals.GoalBlock(x + 3, 1, z))
+        // Through the cell where the block was taken to be
+        for (let i = 0; i < 100 && bot.entity.position.x < x + 1.5; i++) await once(bot, 'physicsTick')
+        assert.ok(bot.entity.position.x >= x + 1.5, `it went on past the gone block (at ${bot.entity.position})`)
+        assert.deepStrictEqual(resets.filter(r => r === 'dig_error'), [], 'no dig failed')
+      } finally {
+        bot.pathfinder.setGoal(null)
+        bot.removeListener('path_reset', onReset)
+        movements.getBlock = getBlock
+        for (const [pos, state] of before) bot.world.setBlockStateId(pos, state)
+      }
+    })
+
     // Note: Ordering seams to matter when running the isBuilding test. If run after isMining isBuilding does not seam to work.
     it('isBuilding', function (done) {
       this.timeout(5000)

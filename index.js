@@ -15,6 +15,7 @@ const interactableBlocks = require('./lib/interactable.json')
 function inject (bot) {
   const ladderId = bot.registry.blocksByName.ladder.id
   const vineId = bot.registry.blocksByName.vine.id
+  const airTypes = new Set(['air', 'cave_air', 'void_air'].map(name => bot.registry.blocksByName[name]?.id).filter(id => id !== undefined))
   let stateMovements = new Movements(bot)
   let stateGoal = null
   let astarContext = null
@@ -492,9 +493,12 @@ function inject (bot) {
     // Handle digging
     if (digging || nextPoint.toBreak.length > 0) {
       if (!digging && bot.entity.onGround) {
-        digging = true
         const b = nextPoint.toBreak.shift()
         const block = bot.blockAt(new Vec3(b.x, b.y, b.z), false)
+        // The route was planned over the blocks as the search found them, and this one is gone: there is
+        // nothing to dig, and digging air fails and would drop the whole path. Go on to the rest of the step.
+        if (block && airTypes.has(block.type)) return
+        digging = true
         const tool = bot.pathfinder.bestHarvestTool(block)
         fullStop()
 
