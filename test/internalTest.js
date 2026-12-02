@@ -12,6 +12,7 @@ const { Schematic } = require('prismarine-schematic')
 const { promises: fs } = require('fs')
 const path = require('path')
 const Physics = require('../lib/physics')
+const Move = require('../lib/move')
 
 const Version = '1.16.5'
 const ServerPort = 25567
@@ -476,6 +477,55 @@ describe('pathfinder util functions', function () {
         }
       }
       bot.on('physicTick', foo)
+    })
+
+    // Digging straight down while the search still runs, the route comes in parts, and each part begins with the
+    // nodes already dug: with nothing left to do, each is put on the spot to stand on, and the cells the bot has
+    // dug out and dropped through are both on the spot where it now stands. Only the first of the two was passed
+    // by, so each part began at the bot's own feet: it was there, took that node off, saw a dig next and stopped
+    // for the tick, and the next part did the same. The bot stood still, a dig in front of it, until the search
+    // ended. The search here hands back such a part every tick and never ends.
+    it('digs on down while the route comes in parts', async function () {
+      this.timeout(5000)
+      const x = Math.floor(spawnPos.x)
+      const z = Math.floor(spawnPos.z)
+      // Dirt two deep under the bot, standing where it has dug two blocks down from y 5
+      const column = [new Vec3(x, 1, z), new Vec3(x, 2, z)]
+      const before = column.map(pos => [pos, bot.blockAt(pos).stateId])
+      for (const pos of column) bot.world.setBlockStateId(pos, mcData.blocksByName.dirt.defaultState)
+      bot.entity.position = new Vec3(x + 0.5, 3, z + 0.5)
+      for (let i = 0; i < 5; i++) await once(bot, 'physicsTick')
+      const part = () => ({
+        status: 'partial',
+        path: [
+          new Move(x, 4, z, 0, 2, [], []),
+          new Move(x, 3, z, 0, 2, [], []),
+          new Move(x, 2, z, 0, 2, [new Vec3(x, 2, z)], []),
+          new Move(x, 1, z, 0, 2, [new Vec3(x, 1, z)], [])
+        ]
+      })
+      const { getPathFromTo } = bot.pathfinder
+      bot.pathfinder.getPathFromTo = function * () {
+        yield { result: part(), astarContext: { compute: part } }
+      }
+      const { dig, equip } = bot
+      bot.equip = async () => {}
+      const dug = []
+      bot.dig = async (block) => { dug.push(block.position) }
+      try {
+        bot.pathfinder.setGoal(new goals.GoalBlock(x, 1, z))
+        for (let i = 0; i < 20 && dug.length === 0; i++) await once(bot, 'physicsTick')
+        assert.ok(dug.length > 0 && dug[0].equals(new Vec3(x, 2, z)), 'it began the next dig')
+      } finally {
+        bot.pathfinder.setGoal(null)
+        bot.pathfinder.getPathFromTo = getPathFromTo
+        bot.dig = dig
+        bot.equip = equip
+        for (const [pos, state] of before) bot.world.setBlockStateId(pos, state)
+        bot.entity.position = spawnPos.clone()
+        bot.clearControlStates()
+        for (let i = 0; i < 20; i++) await once(bot, 'physicsTick')
+      }
     })
 
     // Note: Ordering seams to matter when running the isBuilding test. If run after isMining isBuilding does not seam to work.
