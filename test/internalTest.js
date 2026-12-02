@@ -516,6 +516,36 @@ describe('pathfinder util functions', function () {
     assert.deepStrictEqual(tool, itemsToGive[0])
   })
 
+  it('bestHarvestTool works a kind of block out once', function () {
+    const first = bot.blockAt(targetBlock)
+    bot.pathfinder.bestHarvestTool(first)
+    // Another block of the same kind, as a search asks of each block it might break.
+    const block = bot.blockAt(targetBlock)
+    let tries = 0
+    const digTime = block.digTime
+    block.digTime = function (...args) { tries++; return digTime.apply(this, args) }
+    assert.deepStrictEqual(bot.pathfinder.bestHarvestTool(block), itemsToGive[0])
+    assert.strictEqual(tries, 0)
+  })
+
+  it('bestHarvestTool answers again when the items change', function () {
+    const block = bot.blockAt(targetBlock)
+    assert.deepStrictEqual(bot.pathfinder.bestHarvestTool(block), itemsToGive[0])
+    const slot = bot.inventory.slots.indexOf(itemsToGive[0])
+    try {
+      // The pickaxe is gone: dirt (or nothing) is all there is to dig with.
+      bot.inventory.slots[slot] = null
+      assert.notStrictEqual(bot.pathfinder.bestHarvestTool(block), itemsToGive[0])
+      // And a better pickaxe than none is taken as soon as it is there.
+      const pickaxe = new Item(mcData.itemsByName.iron_pickaxe.id, 1)
+      bot.inventory.slots[slot] = pickaxe
+      assert.strictEqual(bot.pathfinder.bestHarvestTool(block), pickaxe)
+    } finally {
+      bot.inventory.slots[slot] = itemsToGive[0]
+    }
+    assert.deepStrictEqual(bot.pathfinder.bestHarvestTool(block), itemsToGive[0])
+  })
+
   it('getPathTo', function () {
     const path = bot.pathfinder.getPathTo(bot.pathfinder.movements, new goals.GoalGetToBlock(targetBlock.x, targetBlock.y, targetBlock.z))
     // All depends on the actually path that gets generated. If target block is moved some were else these values have to change.

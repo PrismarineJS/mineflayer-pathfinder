@@ -41,9 +41,25 @@ function inject (bot) {
   bot.pathfinder.enablePathShortcut = false // disabled by default as it can cause bugs in specific configurations
   bot.pathfinder.LOSWhenPlacingBlocks = true
 
+  // A path search asks for the best tool for every block it might break, thousands of times a search, and each
+  // answer tries every item on the block. The answer depends only on the kind of block, the items and the bot's
+  // effects, so it is kept per kind of block for as long as the same items and effects stay.
+  let harvestTools = { items: [], effects: '', byType: new Map() }
+  const sameItems = (a, b) => a.length === b.length && a.every((item, i) => item === b[i])
+  const effectsKey = (effects) => {
+    let key = ''
+    for (const id in effects) key += `${id}:${effects[id]?.amplifier};`
+    return key
+  }
+
   bot.pathfinder.bestHarvestTool = (block) => {
     const availableTools = bot.inventory.items()
     const effects = bot.entity.effects
+    const effectsNow = effectsKey(effects)
+    if (!sameItems(availableTools, harvestTools.items) || effectsNow !== harvestTools.effects) {
+      harvestTools = { items: availableTools, effects: effectsNow, byType: new Map() }
+    }
+    if (block.type !== undefined && harvestTools.byType.has(block.type)) return harvestTools.byType.get(block.type)
 
     let fastest = Number.MAX_VALUE
     let bestTool = null
@@ -56,6 +72,7 @@ function inject (bot) {
       }
     }
 
+    if (block.type !== undefined) harvestTools.byType.set(block.type, bestTool)
     return bestTool
   }
 
