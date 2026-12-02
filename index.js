@@ -193,8 +193,14 @@ function inject (bot) {
         curPoint.y = np.y
         curPoint.z = np.z
       } else {
+        // Nothing to stand on in the node's cell or under it. The node goes a block under the cell the search
+        // chose (its hash), not under wherever the last pass left it: every later partial path update runs this
+        // pass on the same nodes again, and each one lowered the node another block. Sunk far enough, the bot was
+        // taken to be past it, and the walk went on to the next step, which began by digging out the block under
+        // the bot.
+        const cellY = curPoint.hash ? Number(curPoint.hash.split(',')[1]) : Math.floor(curPoint.y)
         curPoint.x = Math.floor(curPoint.x) + 0.5
-        curPoint.y = curPoint.y - 1
+        curPoint.y = cellY - 1
         curPoint.z = Math.floor(curPoint.z) + 0.5
       }
     }
