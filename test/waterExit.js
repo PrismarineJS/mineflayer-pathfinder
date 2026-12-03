@@ -44,6 +44,27 @@ describe('water exit movements', () => {
     assert.strictEqual(neighbors.length, 0)
   })
 
+  it('breaks through ice overhead to swim up and to climb onto a shore', () => {
+    const movements = movementsFor({ '0,0,0': 'water', '0,1,0': 'water', '0,2,0': 'ice', '1,1,0': 'stone' })
+    movements.canDig = true
+    movements.bot.pathfinder = { bestHarvestTool: () => null }
+    movements.bot.entity = { effects: [] }
+    const neighbors = []
+    movements.getMoveWaterExit(start, neighbors)
+    const up = neighbors.find(n => n.x === 0 && n.y === 1 && n.z === 0)
+    assert.ok(up, 'swims up')
+    assert.deepStrictEqual(up.toBreak.map(p => [p.x, p.y, p.z]), [[0, 2, 0]], 'breaking the ice over its head')
+    assert.ok(up.cost > 1 + movements.liquidCost, 'which costs more than swimming up through open water')
+  })
+
+  it('does not break a roof it may not break', () => {
+    const movements = movementsFor({ '0,0,0': 'water', '0,1,0': 'water', '0,2,0': 'bedrock', '1,0,0': 'stone' })
+    movements.canDig = true
+    const neighbors = []
+    movements.getMoveWaterExit(start, neighbors)
+    assert.strictEqual(neighbors.length, 0)
+  })
+
   for (const kind of ['lava', 'fire', 'cobweb']) {
     for (const y of [1, 2]) {
       it(`does not swim into ${kind} at height ${y}`, () => {
