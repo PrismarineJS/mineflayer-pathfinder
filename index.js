@@ -23,6 +23,8 @@ function inject (bot) {
   let path = []
   let pathUpdated = false
   let digging = false
+  // The block being dug for the path: its update is the plan going as planned, not news to plan again for
+  let plannedDig = null
   let placing = false
   let placingBlock = null
   let lastNodeTime = performance.now()
@@ -122,6 +124,7 @@ function inject (bot) {
   function resetPath (reason, clearStates = true) {
     if (!stopPathing && path.length > 0) bot.emit('path_reset', reason)
     path = []
+    plannedDig = null
     if (digging) {
       bot.on('diggingAborted', detectDiggingStopped)
       bot.on('diggingCompleted', detectDiggingStopped)
@@ -408,6 +411,18 @@ function inject (bot) {
   bot.on('blockUpdate', (oldBlock, newBlock) => {
     if (!oldBlock || !newBlock) return
     if (isPositionNearPath(oldBlock.position, path) && oldBlock.type !== newBlock.type) {
+      // The block the path is digging, now gone: the path already allowed for that. Planning again after
+      // every block of a long dig stalls the bot, and the new plan can set off another way each time. What a
+      // new plan did that is still needed is done here: the steps past a dig are left where the search put
+      // them, not on the spot to stand on, until the dig is done (postProcessPath stops at it). Not while the
+      // search is still running, though: it goes on from what it had worked out before the block went, and the
+      // rest of the route it hands on is planned round the block that is now gone. Walking to a block buried in
+      // stone, the bot dug its way in and then waited on that search until it ran out of time.
+      if (plannedDig && !astartTimedout && oldBlock.position.equals(plannedDig) && newBlock.boundingBox === 'empty') {
+        plannedDig = null
+        path = postProcessPath(path)
+        return
+      }
       resetPath('block_updated', false)
     }
   })
@@ -494,6 +509,7 @@ function inject (bot) {
       if (!digging && bot.entity.onGround) {
         digging = true
         const b = nextPoint.toBreak.shift()
+        plannedDig = new Vec3(b.x, b.y, b.z)
         const block = bot.blockAt(new Vec3(b.x, b.y, b.z), false)
         const tool = bot.pathfinder.bestHarvestTool(block)
         fullStop()
