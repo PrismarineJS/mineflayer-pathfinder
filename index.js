@@ -632,7 +632,11 @@ function inject (bot) {
     bot.setControlState('jump', false)
 
     if (bot.entity.isInWater) {
-      if (Math.abs(dx) <= 0.35 && Math.abs(dz) <= 0.35) bot.setControlState('forward', false)
+      // Swimming up, the bot keeps steering for the middle of the cell above until it is well inside it: the way up
+      // may be a hole a block wide, a hole broken in the ice, say, and a bot 0.6 wide a third of a block off the
+      // middle is still under the edge of the hole. It floated with its head against the ice until it drowned.
+      const near = dy > 0 ? 0.15 : 0.35
+      if (Math.abs(dx) <= near && Math.abs(dz) <= near) bot.setControlState('forward', false)
       bot.setControlState('jump', true)
       bot.setControlState('sprint', false)
     } else if (stateMovements.allowSprinting && physics.canStraightLine(path, true)) {
