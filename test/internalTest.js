@@ -508,6 +508,60 @@ describe('pathfinder util functions', function () {
       }
       bot.on('physicTick', foo)
     })
+
+    // Under a roof of ice, the top cell of the water is as near as the bot's head lets it swim to, and the roof is
+    // dug from there while it floats.
+    it('a bot swimming up under a roof reaches the top of the water and digs the roof', async function () {
+      this.timeout(30000)
+      // A dig of the test before can still be under way: it ends first, so the dig looked for here is this one's
+      for (let i = 0; i < 300 && bot.pathfinder.isMining(); i++) await once(bot, 'physicsTick')
+      const x = Math.floor(spawnPos.x)
+      const z = Math.floor(spawnPos.z)
+      // A shaft of water three deep in bedrock, with ice over it and the goal on the bedrock beside its top
+      const cells = []
+      for (let dx = -1; dx <= 1; dx++) {
+        for (let dz = -1; dz <= 1; dz++) {
+          for (let y = 1; y <= 7; y++) cells.push(new Vec3(x + dx, y, z + dz))
+        }
+      }
+      const before = cells.map(pos => [pos, bot.blockAt(pos).stateId])
+      for (const pos of cells) {
+        bot.world.setBlockStateId(pos, mcData.blocksByName[pos.y <= 5 ? 'bedrock' : 'air'].defaultState)
+      }
+      for (const y of [1, 2, 3]) bot.world.setBlockStateId(new Vec3(x, y, z), mcData.blocksByName.water.defaultState)
+      bot.world.setBlockStateId(new Vec3(x, 4, z), mcData.blocksByName.ice.defaultState)
+      bot.world.setBlockStateId(new Vec3(x, 5, z), mcData.blocksByName.air.defaultState)
+      try {
+        bot.entity.position = new Vec3(x + 0.5, 1, z + 0.5)
+        bot.pathfinder.setGoal(new goals.GoalBlock(x + 1, 6, z))
+        // The block the walk digs, and where the bot was when it set out to (it sinks a little while it takes out
+        // a tool)
+        let dug = null
+        let started = null
+        const dig = bot.dig
+        bot.dig = function (block, ...rest) {
+          dug = dug ?? block
+          return dig.call(this, block, ...rest)
+        }
+        try {
+          for (let i = 0; i < 200; i++) {
+            if (dug) break
+            await once(bot, 'physicsTick')
+            if (bot.pathfinder.isMining() && !started) started = { at: bot.entity.position.clone(), water: bot.entity.isInWater, ground: bot.entity.onGround }
+          }
+        } finally {
+          bot.dig = dig
+        }
+        assert.ok(dug, `it began to dig (at ${bot.entity.position}, in water ${bot.entity.isInWater})`)
+        assert.strictEqual(dug.name, 'ice', `the roof, not ${dug.position}`)
+        assert.ok(started.water && !started.ground && started.at.y > 1.5, `from the water, floating (at ${started.at})`)
+      } finally {
+        bot.pathfinder.setGoal(null)
+        bot.stopDigging()
+        bot.clearControlStates()
+        for (const [pos, state] of before) bot.world.setBlockStateId(pos, state)
+      }
+    })
   })
 
   it('bestHarvestTool', function () {
