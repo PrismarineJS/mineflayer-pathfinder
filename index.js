@@ -414,8 +414,11 @@ function inject (bot) {
       // The block the path is digging, now gone: the path already allowed for that. Planning again after
       // every block of a long dig stalls the bot, and the new plan can set off another way each time. What a
       // new plan did that is still needed is done here: the steps past a dig are left where the search put
-      // them, not on the spot to stand on, until the dig is done (postProcessPath stops at it).
-      if (plannedDig && oldBlock.position.equals(plannedDig) && newBlock.boundingBox === 'empty') {
+      // them, not on the spot to stand on, until the dig is done (postProcessPath stops at it). Not while the
+      // search is still running, though: it goes on from what it had worked out before the block went, and the
+      // rest of the route it hands on is planned round the block that is now gone. Walking to a block buried in
+      // stone, the bot dug its way in and then waited on that search until it ran out of time.
+      if (plannedDig && !astartTimedout && oldBlock.position.equals(plannedDig) && newBlock.boundingBox === 'empty') {
         plannedDig = null
         path = postProcessPath(path)
         return
