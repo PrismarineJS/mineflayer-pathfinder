@@ -506,6 +506,59 @@ describe('pathfinder util functions', function () {
       await bot.pathfinder.goto(new goals.GoalGetToBlock(targetBlock.x, targetBlock.y, targetBlock.z))
     })
 
+    const within = (ms, promise, what) => Promise.race([promise, new Promise((resolve, reject) => setTimeout(() => reject(new Error(what)), ms))])
+
+    // Sand and gravel fall back into a cell dug under them, a block at a time, and each leaves its own cell open
+    // as it falls. A player digs again what fell in until it stops falling. Planning the whole route again for
+    // each fall stopped the dig under way and could set off another way, under another column: a bot buried in
+    // gravel dug at two columns by turns for twenty seconds.
+    it('digs again what falls back into a cell it dug, without planning again', async function () {
+      this.timeout(10000)
+      const x = Math.floor(spawnPos.x) + 2
+      const z = Math.floor(spawnPos.z)
+      const wall = []
+      for (let wz = 0; wz < 16; wz++) for (let y = 1; y <= 4; y++) wall.push(new Vec3(x, y, wz))
+      const before = [...wall, targetBlock].map(pos => [pos, bot.blockAt(pos).stateId])
+      for (const pos of wall) bot.world.setBlockStateId(pos, mcData.blocksByName.dirt.defaultState)
+      bot.world.setBlockStateId(targetBlock, mcData.blocksByName.air.defaultState) // the goal is where it stands
+      const { dig, equip } = bot
+      bot.equip = async () => {}
+      const head = new Vec3(x, 2, z)
+      let falls = 2
+      const dug = []
+      bot.dig = async (block) => {
+        for (let i = 0; i < 3; i++) await once(bot, 'physicsTick')
+        dug.push(block.position.toString())
+        bot.world.setBlockStateId(block.position, mcData.blocksByName.air.defaultState)
+        bot.emit('diggingCompleted', bot.blockAt(block.position))
+        if (block.position.equals(head) && falls > 0) {
+          // A few ticks on, the block over it has fallen in: its own cell opens, and the dug cell fills again.
+          falls--
+          for (let i = 0; i < 2; i++) await once(bot, 'physicsTick')
+          bot.world.setBlockStateId(head.offset(0, 2, 0), mcData.blocksByName.air.defaultState)
+          bot.world.setBlockStateId(head, mcData.blocksByName.sand.defaultState)
+        }
+      }
+      const resets = []
+      const onReset = reason => resets.push(reason)
+      bot.on('path_reset', onReset)
+      try {
+        const goal = new goals.GoalBlock(x + 2, 1, z)
+        await within(8000, bot.pathfinder.goto(goal), 'never got through the wall')
+        assert.strictEqual(dug.filter(cell => cell === head.toString()).length, 3, `the cell at its head was dug each time it filled (${dug})`)
+        assert.deepStrictEqual(resets.filter(r => r === 'block_updated'), [], 'no new plan for what fell')
+      } finally {
+        bot.removeListener('path_reset', onReset)
+        bot.pathfinder.setGoal(null)
+        bot.dig = dig
+        bot.equip = equip
+        for (const [pos, state] of before) bot.world.setBlockStateId(pos, state)
+        for (let y = 1; y <= 4; y++) bot.world.setBlockStateId(new Vec3(x, y, z), mcData.blocksByName.air.defaultState)
+        bot.clearControlStates()
+        for (let i = 0; i < 20; i++) await once(bot, 'physicsTick')
+      }
+    })
+
     it('isMoving', function (done) {
       bot.pathfinder.setGoal(new goals.GoalGetToBlock(targetBlock.x, targetBlock.y, targetBlock.z))
       const foo = () => {

@@ -25,6 +25,11 @@ function inject (bot) {
   let digging = false
   // The block being dug for the path: its update is the plan going as planned, not news to plan again for
   let plannedDig = null
+  // The cells the walk has dug since its goal was set, and for each step the cells it dug for that step. Sand and
+  // gravel fall back into a cell dug under them, and the cells they fall from open up: a player digs again what
+  // fell in, until it stops falling, and takes no notice of the rest.
+  let dugCells = new Set()
+  const stepDigs = new WeakMap()
   let placing = false
   let placingBlock = null
   let lastNodeTime = performance.now()
@@ -142,6 +147,7 @@ function inject (bot) {
   }
 
   bot.pathfinder.setGoal = (goal, dynamic = false) => {
+    dugCells = new Set()
     stateGoal = goal
     dynamicGoal = dynamic
     bot.emit('goal_updated', goal, dynamic)
@@ -408,9 +414,32 @@ function inject (bot) {
     fullStop()
   }
 
+  // Does a node of the path stand in this cell (its feet or its head), or on it?
+  function pathUses (pos, under) {
+    return path.some(node => Math.floor(node.x) === pos.x && Math.floor(node.z) === pos.z &&
+      (under ? Math.floor(node.y) - 1 === pos.y : Math.floor(node.y) === pos.y || Math.floor(node.y) + 1 === pos.y))
+  }
+
   bot.on('blockUpdate', (oldBlock, newBlock) => {
     if (!oldBlock || !newBlock) return
     if (isPositionNearPath(oldBlock.position, path) && oldBlock.type !== newBlock.type) {
+      const pos = oldBlock.position
+      // A block fallen back into a cell this walk dug (sand or gravel, falling from over it). Into a cell the
+      // step under way dug, it is dug again; into one no step of the path stands in, it changes nothing. Planning
+      // the whole route again for it stopped the dig under way and often set off another way, which dug under
+      // another column of gravel: a bot buried in gravel dug at two columns by turns, for twenty seconds.
+      if (newBlock.boundingBox === 'block' && dugCells.has(pos.toString())) {
+        const step = path[0]
+        if (step && stepDigs.get(step)?.some(cell => cell.equals(pos))) {
+          if (!step.toBreak.some(cell => pos.equals(new Vec3(cell.x, cell.y, cell.z)))) step.toBreak.unshift(pos.clone())
+          return
+        }
+        if (!pathUses(pos, false)) return
+      }
+      // A cell opened up (a block falling out of it, say) that no node stands on: more room can't block the way.
+      // The block being dug is left to the rule below.
+      const opened = newBlock.boundingBox === 'empty' && !bot.pathfinder.movements?.liquids?.has(newBlock.type)
+      if (opened && !pathUses(pos, true) && !(plannedDig && pos.equals(plannedDig))) return
       // The block the path is digging, now gone: the path already allowed for that. Planning again after
       // every block of a long dig stalls the bot, and the new plan can set off another way each time. What a
       // new plan did that is still needed is done here: the steps past a dig are left where the search put
@@ -508,6 +537,12 @@ function inject (bot) {
         const b = nextPoint.toBreak.shift()
         plannedDig = new Vec3(b.x, b.y, b.z)
         const block = bot.blockAt(new Vec3(b.x, b.y, b.z), false)
+        // Noted as dug by this step as soon as it starts: the block can fall back in before the dig's own end
+        // is heard of.
+        const dugCell = plannedDig.clone()
+        dugCells.add(dugCell.toString())
+        if (!stepDigs.has(nextPoint)) stepDigs.set(nextPoint, [])
+        stepDigs.get(nextPoint).push(dugCell)
         const tool = bot.pathfinder.bestHarvestTool(block)
         fullStop()
 
