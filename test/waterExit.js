@@ -57,6 +57,29 @@ describe('water exit movements', () => {
     assert.ok(up.cost > 1 + movements.liquidCost, 'which costs more than swimming up through open water')
   })
 
+  it('breaks through a roof over the top of the water and climbs out onto its edge', () => {
+    // Ice over the water at the head's height, the pond's bank a block of stone beside it at the same height.
+    const movements = movementsFor({ '0,0,0': 'water', '0,1,0': 'ice', '1,0,0': 'stone', '1,1,0': 'stone' })
+    movements.canDig = true
+    movements.bot.pathfinder = { bestHarvestTool: () => null }
+    movements.bot.entity = { effects: [] }
+    const neighbors = []
+    movements.getMoveWaterExit(start, neighbors)
+    const out = neighbors.find(n => n.x === 1 && n.y === 2 && n.z === 0)
+    assert.ok(out, 'climbs out onto the bank beside the roof')
+    assert.deepStrictEqual(out.toBreak.map(p => [p.x, p.y, p.z]), [[0, 1, 0]], 'breaking only the ice over its head')
+    const dug = neighbors.find(n => n.x === 1 && n.y === 1 && n.z === 0)
+    assert.ok(!dug || dug.cost > out.cost, 'cheaper than digging into the bank from the water')
+  })
+
+  it('does not climb out over a roof it may not break', () => {
+    const movements = movementsFor({ '0,0,0': 'water', '0,1,0': 'bedrock', '1,0,0': 'stone', '1,1,0': 'stone' })
+    movements.canDig = true
+    const neighbors = []
+    movements.getMoveWaterExit(start, neighbors)
+    assert.ok(!neighbors.some(n => n.y === 2), 'no way out over bedrock')
+  })
+
   it('does not break a roof it may not break', () => {
     const movements = movementsFor({ '0,0,0': 'water', '0,1,0': 'water', '0,2,0': 'bedrock', '1,0,0': 'stone' })
     movements.canDig = true
