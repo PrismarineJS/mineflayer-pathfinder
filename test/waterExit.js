@@ -72,6 +72,17 @@ describe('water exit movements', () => {
     assert.ok(!dug || dug.cost > out.cost, 'cheaper than digging into the bank from the water')
   })
 
+  it('climbs out of a hole already open in a roof, onto its edge', () => {
+    // A hole broken in the ice over a pond, open air where the ice was (Bedrock leaves no water there), with the ice
+    // beside it a block over the water: the swimmer climbs out over the edge of the hole.
+    const movements = movementsFor({ '0,0,0': 'water', '1,0,0': 'water', '1,1,0': 'ice' })
+    const neighbors = []
+    movements.getMoveWaterExit(start, neighbors)
+    const out = neighbors.find(n => n.x === 1 && n.y === 2 && n.z === 0)
+    assert.ok(out, 'climbs out onto the ice beside the hole')
+    assert.deepStrictEqual(out.toBreak, [], 'with nothing to break')
+  })
+
   it('does not climb out over a roof it may not break', () => {
     const movements = movementsFor({ '0,0,0': 'water', '0,1,0': 'bedrock', '1,0,0': 'stone', '1,1,0': 'stone' })
     movements.canDig = true
