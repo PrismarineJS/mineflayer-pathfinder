@@ -497,7 +497,9 @@ function inject (bot) {
         const block = bot.blockAt(new Vec3(b.x, b.y, b.z), false)
         // The route was planned over the blocks as the search found them, and this one is gone: there is
         // nothing to dig, and digging air fails and would drop the whole path. Go on to the rest of the step.
-        if (block && airTypes.has(block.type)) return
+        // So with a block that has turned into water or lava, as ice dug over water does: a liquid can't be dug,
+        // and the dig of it never finished.
+        if (block && (airTypes.has(block.type) || bot.pathfinder.movements?.liquids.has(block.type))) return
         digging = true
         const tool = bot.pathfinder.bestHarvestTool(block)
         fullStop()

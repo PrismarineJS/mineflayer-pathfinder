@@ -523,6 +523,53 @@ describe('pathfinder util functions', function () {
       }
     })
 
+    // A block the route was to dig can also have turned into water: ice dug over water becomes water, and a search
+    // that began before that still has the ice to dig. Water can't be dug, and the dig of it never finished: under
+    // the ice of a frozen lake, the bot hung there until it drowned.
+    it('a block to dig that has turned into water is passed by', async function () {
+      this.timeout(10000)
+      const x = Math.floor(spawnPos.x)
+      const z = Math.floor(spawnPos.z)
+      const walls = []
+      for (let dx = -1; dx <= 4; dx++) {
+        for (let y = 1; y <= 2; y++) walls.push(new Vec3(x + dx, y, z - 1), new Vec3(x + dx, y, z + 1))
+      }
+      const gone = new Vec3(x + 1, 2, z)
+      const before = [...walls, gone].map(pos => [pos, bot.blockAt(pos).stateId])
+      for (const pos of walls) bot.world.setBlockStateId(pos, mcData.blocksByName.dirt.defaultState)
+      // The world has water where the movements were told of a block of dirt, as one of the walls is
+      bot.world.setBlockStateId(gone, mcData.blocksByName.water.defaultState)
+      const like = new Vec3(x + 1, 2, z + 1)
+      const { movements } = bot.pathfinder
+      const { getBlock } = movements
+      movements.getBlock = function (pos, dx, dy, dz) {
+        if (pos && gone.equals(new Vec3(pos.x + dx, pos.y + dy, pos.z + dz))) {
+          const block = getBlock.call(this, like, 0, 0, 0)
+          block.position = gone.clone()
+          return block
+        }
+        return getBlock.call(this, pos, dx, dy, dz)
+      }
+      const dug = []
+      const { dig } = bot
+      bot.dig = function (block, ...rest) {
+        dug.push(block.name)
+        return dig.call(this, block, ...rest)
+      }
+      try {
+        bot.pathfinder.setGoal(new goals.GoalBlock(x + 3, 1, z))
+        for (let i = 0; i < 100 && bot.entity.position.x < x + 1.5; i++) await once(bot, 'physicsTick')
+        assert.ok(!dug.includes('water'), 'water is not dug')
+        assert.ok(bot.entity.position.x >= x + 1.5, `it went on past the water (at ${bot.entity.position})`)
+      } finally {
+        bot.pathfinder.setGoal(null)
+        bot.dig = dig
+        if (bot.targetDigBlock) bot.stopDigging()
+        movements.getBlock = getBlock
+        for (const [pos, state] of before) bot.world.setBlockStateId(pos, state)
+      }
+    })
+
     // Note: Ordering seams to matter when running the isBuilding test. If run after isMining isBuilding does not seam to work.
     it('isBuilding', function (done) {
       this.timeout(5000)
