@@ -91,11 +91,11 @@ function inject (bot) {
     }
     const astarContext = new AStar(start, movements, goal, timeout, tickTimeout, searchRadius)
     let result = astarContext.compute()
-    if (optimizePath) result.path = postProcessPath(result.path)
+    if (optimizePath) result.path = routeToWalk(result.path)
     yield { result, astarContext }
     while (result.status === 'partial') {
       result = astarContext.compute()
-      if (optimizePath) result.path = postProcessPath(result.path)
+      if (optimizePath) result.path = routeToWalk(result.path)
       yield { result, astarContext }
     }
   }
@@ -166,6 +166,14 @@ function inject (bot) {
   }
 
   bot.on('physicsTick', monitorMovement)
+
+  // The route as the walk gets it: copies of the search's nodes, each moved to the exact spot to stand on.
+  // The search keeps its own nodes on their cells, because a search that takes more than one tick goes on
+  // from them at its next tick. A copy shares its node's lists of blocks to break and place, which the walk
+  // empties as it goes.
+  function routeToWalk (path) {
+    return postProcessPath(path.map(node => Object.assign(Object.create(Object.getPrototypeOf(node)), node)))
+  }
 
   function postProcessPath (path) {
     for (let i = 0; i < path.length; i++) {
@@ -451,7 +459,7 @@ function inject (bot) {
 
     if (astarContext && astartTimedout) {
       const results = astarContext.compute()
-      results.path = postProcessPath(results.path)
+      results.path = routeToWalk(results.path)
       pathFromPlayer(results.path)
       bot.emit('path_update', results)
       path = results.path
