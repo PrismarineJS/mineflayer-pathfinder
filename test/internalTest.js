@@ -525,6 +525,30 @@ describe('pathfinder util functions', function () {
     assert.ok(path.path.length === 3, `Generated path length wrong (${path.path.length} === 3)`)
     assert.ok(path.time < 50, `Generated path took too long (${path.time} < 50)`)
   })
+
+  it('a search handed over a node at a time still ends at its goal', function () {
+    // A clock that moves on a millisecond every time it is read: each tick of the search then looks at one
+    // node and hands over the route so far, as a long search does on a busy machine. The node handed over
+    // last is the one the search goes on from, the goal's own node among them.
+    const { performance } = require('perf_hooks')
+    let now = 0
+    performance.now = () => now++
+    try {
+      const goal = new goals.GoalBlock(targetBlock.x, targetBlock.y, targetBlock.z + 2)
+      const search = bot.pathfinder.getPathFromTo(bot.pathfinder.movements, bot.entity.position, goal, { tickTimeout: 2.5, timeout: 1e6 })
+      let result
+      let parts = 0
+      for (const step of search) {
+        result = step.result
+        if (++parts > 2000) break
+      }
+      assert.ok(parts > 1, 'the search was handed over in parts')
+      assert.strictEqual(result.status, 'success')
+      assert.ok(goal.isEnd(result.path[result.path.length - 1].floored()), 'the route ends at the goal')
+    } finally {
+      delete performance.now
+    }
+  })
 })
 
 describe('pathfinder Movement', function () {

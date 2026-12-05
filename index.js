@@ -91,11 +91,11 @@ function inject (bot) {
     }
     const astarContext = new AStar(start, movements, goal, timeout, tickTimeout, searchRadius)
     let result = astarContext.compute()
-    if (optimizePath) result.path = postProcessPath(result.path)
+    if (optimizePath) result.path = routeToWalk(result.path)
     yield { result, astarContext }
     while (result.status === 'partial') {
       result = astarContext.compute()
-      if (optimizePath) result.path = postProcessPath(result.path)
+      if (optimizePath) result.path = routeToWalk(result.path)
       yield { result, astarContext }
     }
   }
@@ -166,6 +166,17 @@ function inject (bot) {
   }
 
   bot.on('physicsTick', monitorMovement)
+
+  // The route as the walk gets it. postProcessPath moves each node to the exact spot to stand on, and the nodes
+  // of a route are the search's own: a search that takes more than one tick hands over the best part of a
+  // route it has so far, and goes on from those same nodes at its next tick. Moved, a node is no longer the
+  // cell the search chose: a goal that is one cell says the node on it is not the end, so a search handed over
+  // with the goal's node on its list never finishes, and the steps listed from a moved node are those of a
+  // spot half a block off. So the walk gets copies, and the search keeps its nodes as it made them. A copy
+  // shares its node's lists of blocks to break and place, which the walk empties as it goes.
+  function routeToWalk (path) {
+    return postProcessPath(path.map(node => Object.assign(Object.create(Object.getPrototypeOf(node)), node)))
+  }
 
   function postProcessPath (path) {
     for (let i = 0; i < path.length; i++) {
@@ -451,7 +462,7 @@ function inject (bot) {
 
     if (astarContext && astartTimedout) {
       const results = astarContext.compute()
-      results.path = postProcessPath(results.path)
+      results.path = routeToWalk(results.path)
       pathFromPlayer(results.path)
       bot.emit('path_update', results)
       path = results.path
