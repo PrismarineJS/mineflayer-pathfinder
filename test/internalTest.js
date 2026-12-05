@@ -508,6 +508,54 @@ describe('pathfinder util functions', function () {
       }
       bot.on('physicTick', foo)
     })
+
+    // A bot with its head in a block digs that block before anything on its route.
+    it('a bot buried in gravel digs the block at its head first, without turning, and again when more falls in', async function () {
+      this.timeout(30000)
+      for (let i = 0; i < 300 && bot.pathfinder.isMining(); i++) await once(bot, 'physicsTick')
+      const x = Math.floor(spawnPos.x)
+      const z = Math.floor(spawnPos.z)
+      // Gravel at the bot's head and over it
+      const head = new Vec3(x, 2, z)
+      const cells = [head, new Vec3(x, 3, z)]
+      const before = cells.map(pos => [pos, bot.blockAt(pos).stateId])
+      const set = (pos, name) => bot.world.setBlockStateId(pos, mcData.blocksByName[name].defaultState)
+      set(head, 'gravel')
+      set(cells[1], 'gravel')
+      const dig = bot.dig
+      const bestHarvestTool = bot.pathfinder.bestHarvestTool
+      bot.pathfinder.bestHarvestTool = () => null // by hand: nothing to wait for the server to put in hand
+      const digs = []
+      // Each dig takes the block away at once; the gravel over the head then falls into its place, once
+      bot.dig = async function (block, forceLook) {
+        digs.push({ at: block.position.clone(), name: block.name, forceLook })
+        set(block.position, 'air')
+        if (block.position.equals(head) && digs.length === 1) {
+          set(cells[1], 'air')
+          setTimeout(() => set(head, 'gravel'), 300)
+        }
+      }
+      try {
+        bot.entity.position = new Vec3(x + 0.5, 1, z + 0.5)
+        bot.pathfinder.setGoal(new goals.GoalBlock(x + 2, 1, z))
+        let moved = Infinity
+        for (let i = 0; i < 200 && bot.entity.position.x < x + 1.5; i++) {
+          await once(bot, 'physicsTick')
+          if (moved === Infinity && bot.entity.position.x > x + 0.8) moved = digs.length
+        }
+        assert.strictEqual(digs.length, 2, `it dug twice (${JSON.stringify(digs)})`)
+        assert.ok(digs[0].at.equals(head) && digs[0].forceLook === 'ignore', `the block at its head first, without turning (${JSON.stringify(digs)})`)
+        assert.ok(digs[1].at.equals(head), `and again when the gravel over it fell in (${JSON.stringify(digs)})`)
+        assert.strictEqual(moved, 2, 'before it set off')
+        assert.ok(bot.entity.position.x >= x + 1.5, `then it walked on (at ${bot.entity.position})`)
+      } finally {
+        bot.dig = dig
+        bot.pathfinder.bestHarvestTool = bestHarvestTool
+        bot.pathfinder.setGoal(null)
+        bot.clearControlStates()
+        for (const [pos, state] of before) bot.world.setBlockStateId(pos, state)
+      }
+    })
   })
 
   it('bestHarvestTool', function () {
