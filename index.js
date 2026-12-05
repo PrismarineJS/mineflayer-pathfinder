@@ -244,6 +244,12 @@ function inject (bot) {
     path.splice(0, minI)
   }
 
+  // Is there a solid block just over the bot's head?
+  function headAgainstRoof () {
+    const head = bot.entity.position.offset(0, (bot.entity.height ?? 1.8) + 0.1, 0)
+    return bot.blockAt(head, false)?.boundingBox === 'block'
+  }
+
   function isPositionNearPath (pos, path) {
     let prevNode = null
     for (const node of path) {
@@ -491,7 +497,10 @@ function inject (bot) {
 
     // Handle digging
     if (digging || nextPoint.toBreak.length > 0) {
-      if (!digging && bot.entity.onGround) {
+      // On the ground, or swimming: a block over the water (a roof of ice, say) is dug from under it, as the bot
+      // floats against it. Waiting to land first, the bot sank to the bottom, too far below the roof to reach it
+      // or too long without air, and drowned there.
+      if (!digging && (bot.entity.onGround || bot.entity.isInWater)) {
         digging = true
         const b = nextPoint.toBreak.shift()
         const block = bot.blockAt(new Vec3(b.x, b.y, b.z), false)
@@ -586,7 +595,11 @@ function inject (bot) {
     let dx = nextPoint.x - p.x
     const dy = nextPoint.y - p.y
     let dz = nextPoint.z - p.z
-    if (Math.abs(dx) <= 0.35 && Math.abs(dz) <= 0.35 && Math.abs(dy) < (bot.entity.isInWater && dy > 0 ? 0.25 : 1)) {
+    // Swimming up to a node is arriving only close to it, but a node in the top cell of water under a roof can't be
+    // reached closer than the bot's height allows: its head is against the roof. It is reached there, and the dig
+    // of the roof, the next step, begins. Otherwise the bot pressed against the roof until it drowned.
+    const underRoof = bot.entity.isInWater && dy > 0 && dy < 1 && headAgainstRoof()
+    if (Math.abs(dx) <= 0.35 && Math.abs(dz) <= 0.35 && Math.abs(dy) < (bot.entity.isInWater && dy > 0 && !underRoof ? 0.25 : 1)) {
       // arrived at next point
       lastNodeTime = performance.now()
       if (stopPathing) {
@@ -619,7 +632,10 @@ function inject (bot) {
     bot.setControlState('jump', false)
 
     if (bot.entity.isInWater) {
-      if (Math.abs(dx) <= 0.35 && Math.abs(dz) <= 0.35) bot.setControlState('forward', false)
+      // Swimming up, the bot keeps steering for the middle of the cell above until it is well inside it: the way up
+      // may be a hole one block wide, and a bot 0.6 wide fits through that within 0.2 of the middle.
+      const near = dy > 0 ? 0.15 : 0.35
+      if (Math.abs(dx) <= near && Math.abs(dz) <= near) bot.setControlState('forward', false)
       bot.setControlState('jump', true)
       bot.setControlState('sprint', false)
     } else if (stateMovements.allowSprinting && physics.canStraightLine(path, true)) {
