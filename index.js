@@ -167,13 +167,10 @@ function inject (bot) {
 
   bot.on('physicsTick', monitorMovement)
 
-  // The route as the walk gets it. postProcessPath moves each node to the exact spot to stand on, and the nodes
-  // of a route are the search's own: a search that takes more than one tick hands over the best part of a
-  // route it has so far, and goes on from those same nodes at its next tick. Moved, a node is no longer the
-  // cell the search chose: a goal that is one cell says the node on it is not the end, so a search handed over
-  // with the goal's node on its list never finishes, and the steps listed from a moved node are those of a
-  // spot half a block off. So the walk gets copies, and the search keeps its nodes as it made them. A copy
-  // shares its node's lists of blocks to break and place, which the walk empties as it goes.
+  // The route as the walk gets it: copies of the search's nodes, each moved to the exact spot to stand on.
+  // The search keeps its own nodes on their cells, because a search that takes more than one tick goes on
+  // from them at its next tick. A copy shares its node's lists of blocks to break and place, which the walk
+  // empties as it goes.
   function routeToWalk (path) {
     return postProcessPath(path.map(node => Object.assign(Object.create(Object.getPrototypeOf(node)), node)))
   }
