@@ -23,6 +23,8 @@ function inject (bot) {
   let path = []
   let pathUpdated = false
   let digging = false
+  // After digging a block at the bot's head with sand or gravel over it: until when to wait for the next to fall
+  let moreFallsUntil = 0
   let placing = false
   let placingBlock = null
   let lastNodeTime = performance.now()
@@ -117,6 +119,54 @@ function inject (bot) {
     digging = false
     bot.removeAllListeners('diggingAborted', detectDiggingStopped)
     bot.removeAllListeners('diggingCompleted', detectDiggingStopped)
+  }
+
+  // The block the bot's eyes are in, when it is a solid one the walk may dig: sand or gravel fallen onto the
+  // bot, say. Null otherwise.
+  function blockAtHead () {
+    const eye = bot.entity.position.offset(0, bot.entity.eyeHeight ?? 1.62, 0)
+    const cell = eye.floored()
+    const block = bot.blockAt(cell, false)
+    if (!block || block.boundingBox !== 'block' || block.diggable === false) return null
+    if (!stateMovements.canDig || stateMovements.blocksCantBreak.has(block.type) || stateMovements.exclusionBreak(block) >= 100) return null
+    // In the block itself, not only in the cell of a thin one
+    const inShape = shape => eye.x - cell.x >= shape[0] && eye.x - cell.x <= shape[3] && eye.y - cell.y >= shape[1] &&
+      eye.y - cell.y <= shape[4] && eye.z - cell.z >= shape[2] && eye.z - cell.z <= shape[5]
+    if (block.shapes && block.shapes.length > 0 && !block.shapes.some(inShape)) return null
+    return block
+  }
+
+  // A bot with its head in a block loses health until its head is free, so that block is dug before anything on
+  // the route, and again each time more falls in: with sand or gravel over it, the bot waits a moment for the
+  // next block to fall instead of turning to the route's own digs. It digs without turning: the crosshair is in
+  // the block whichever way the bot faces. Returns true while this is what the bot is doing.
+  function digOutHead () {
+    if (digging) return false
+    if (!bot.entity.onGround && !bot.entity.isInWater) return false
+    const block = blockAtHead()
+    if (!block) return performance.now() < moreFallsUntil
+    const over = bot.blockAt(block.position.offset(0, 1, 0), false)
+    const moreFalls = !!over && stateMovements.gravityBlocks.has(over.type)
+    digging = true
+    const tool = bot.pathfinder.bestHarvestTool(block)
+    fullStop()
+    const digBlock = () => {
+      bot.dig(block, 'ignore')
+        .catch(_ignoreError => {})
+        .then(function () {
+          lastNodeTime = performance.now()
+          moreFallsUntil = moreFalls ? performance.now() + 600 : 0
+          digging = false
+        })
+    }
+    if (!tool) {
+      digBlock()
+    } else {
+      bot.equip(tool, 'hand')
+        .catch(_ignoreError => {})
+        .then(() => digBlock())
+    }
+    return true
   }
 
   function resetPath (reason, clearStates = true) {
@@ -481,6 +531,9 @@ function inject (bot) {
         }
       }
     }
+
+    // Buried: a block the bot's head is in comes before anything on the route
+    if (stateGoal && stateMovements && !placing && digOutHead()) return
 
     if (path.length === 0) {
       return
