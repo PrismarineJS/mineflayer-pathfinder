@@ -562,6 +562,43 @@ describe('pathfinder util functions', function () {
         for (const [pos, state] of before) bot.world.setBlockStateId(pos, state)
       }
     })
+
+    // A bot is narrower than a block, and comes up through a hole one block wide only from near the middle of it.
+    it('a bot swimming up to a hole in a roof swims to the middle of the hole', async function () {
+      this.timeout(30000)
+      for (let i = 0; i < 300 && bot.pathfinder.isMining(); i++) await once(bot, 'physicsTick')
+      const x = Math.floor(spawnPos.x)
+      const z = Math.floor(spawnPos.z)
+      // A pond three blocks square and three deep in bedrock, roofed with bedrock but for a hole over its middle,
+      // and the goal on the roof beside the hole
+      const cells = []
+      for (let dx = -2; dx <= 2; dx++) {
+        for (let dz = -2; dz <= 2; dz++) {
+          for (let y = 1; y <= 7; y++) cells.push(new Vec3(x + dx, y, z + dz))
+        }
+      }
+      const before = cells.map(pos => [pos, bot.blockAt(pos).stateId])
+      for (const pos of cells) {
+        const pond = Math.abs(pos.x - x) <= 1 && Math.abs(pos.z - z) <= 1 && pos.y <= 3
+        bot.world.setBlockStateId(pos, mcData.blocksByName[pond ? 'water' : pos.y <= 4 ? 'bedrock' : 'air'].defaultState)
+      }
+      bot.world.setBlockStateId(new Vec3(x, 4, z), mcData.blocksByName.water.defaultState)
+      try {
+        // Under the hole, a quarter of a block off its middle each way: under the edge of the roof
+        bot.entity.position = new Vec3(x + 0.75, 1, z + 0.25)
+        bot.pathfinder.setGoal(new goals.GoalBlock(x + 1, 5, z))
+        let highest = 0
+        for (let i = 0; i < 300 && highest < 4; i++) {
+          await once(bot, 'physicsTick')
+          highest = Math.max(highest, bot.entity.position.y)
+        }
+        assert.ok(highest >= 4, `it came up through the hole (at ${bot.entity.position})`)
+      } finally {
+        bot.pathfinder.setGoal(null)
+        bot.clearControlStates()
+        for (const [pos, state] of before) bot.world.setBlockStateId(pos, state)
+      }
+    })
   })
 
   it('bestHarvestTool', function () {
