@@ -119,9 +119,29 @@ function inject (bot) {
     bot.removeAllListeners('diggingCompleted', detectDiggingStopped)
   }
 
+  // Is the bot on a ladder: its feet in a block the movements climb?
+  function onClimbable () {
+    const block = bot.blockAt(bot.entity.position.floored(), false)
+    return Boolean(block && stateMovements?.climbables.has(block.type))
+  }
+
+  // Holding on to a ladder while a block is dug from it: sneaking, which keeps the bot from sliding down. Let go
+  // of when the dig ends, or when its path is dropped.
+  let holdingOn = false
+  function holdOn () {
+    holdingOn = true
+    bot.setControlState('sneak', true)
+  }
+  function letGo () {
+    if (!holdingOn) return
+    holdingOn = false
+    bot.setControlState('sneak', false)
+  }
+
   function resetPath (reason, clearStates = true) {
     if (!stopPathing && path.length > 0) bot.emit('path_reset', reason)
     path = []
+    letGo()
     if (digging) {
       bot.on('diggingAborted', detectDiggingStopped)
       bot.on('diggingCompleted', detectDiggingStopped)
@@ -491,12 +511,16 @@ function inject (bot) {
 
     // Handle digging
     if (digging || nextPoint.toBreak.length > 0) {
-      if (!digging && bot.entity.onGround) {
+      // On the ground, or on a ladder: the bot digs from where it hangs, sneaking to hold on. Waiting to land
+      // first, it would never dig a block at the top of the ladder.
+      const hanging = !bot.entity.onGround && onClimbable()
+      if (!digging && (bot.entity.onGround || hanging)) {
         digging = true
         const b = nextPoint.toBreak.shift()
         const block = bot.blockAt(new Vec3(b.x, b.y, b.z), false)
         const tool = bot.pathfinder.bestHarvestTool(block)
         fullStop()
+        if (hanging) holdOn()
 
         const digBlock = () => {
           bot.dig(block, true)
@@ -505,6 +529,7 @@ function inject (bot) {
             })
             .then(function () {
               lastNodeTime = performance.now()
+              letGo()
               digging = false
             })
         }

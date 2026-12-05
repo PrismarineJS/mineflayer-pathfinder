@@ -467,6 +467,59 @@ describe('pathfinder util functions', function () {
       await bot.pathfinder.goto(new goals.GoalGetToBlock(targetBlock.x, targetBlock.y, targetBlock.z))
     })
 
+    // A bot on a ladder digs from where it hangs, holding on.
+    it('a bot on a ladder holds on and digs the blocks at its top from the ladder', async function () {
+      this.timeout(30000)
+      const x = Math.floor(spawnPos.x)
+      const z = Math.floor(spawnPos.z)
+      // A shaft in bedrock with a ladder up its east wall, and dirt where the bot would stand on top of the wall
+      const cells = []
+      for (let dx = -1; dx <= 2; dx++) {
+        for (let dz = -1; dz <= 1; dz++) {
+          for (let y = 1; y <= 8; y++) cells.push(new Vec3(x + dx, y, z + dz))
+        }
+      }
+      const before = cells.map(pos => [pos, bot.blockAt(pos).stateId])
+      for (const pos of cells) {
+        bot.world.setBlockStateId(pos, mcData.blocksByName[pos.y <= 7 ? 'bedrock' : 'air'].defaultState)
+      }
+      for (let y = 1; y <= 7; y++) {
+        bot.world.setBlockStateId(new Vec3(x, y, z), mcData.blocksByName[y <= 5 ? 'ladder' : 'air'].defaultState)
+      }
+      for (const y of [6, 7]) bot.world.setBlockStateId(new Vec3(x + 1, y, z), mcData.blocksByName.dirt.defaultState)
+      try {
+        bot.entity.position = new Vec3(x + 0.5, 1, z + 0.5)
+        bot.pathfinder.setGoal(new goals.GoalBlock(x + 1, 6, z))
+        // Where the bot is while it digs: the lowest it gets, from the first dig to the last
+        const digs = []
+        let lowest = Infinity
+        const dig = bot.dig
+        bot.dig = function (block, ...rest) {
+          digs.push({ name: block.name, at: bot.entity.position.clone(), ground: bot.entity.onGround })
+          return dig.call(this, block, ...rest)
+        }
+        try {
+          for (let i = 0; i < 400; i++) {
+            if (digs.length >= 2 && !bot.pathfinder.isMining()) break
+            await once(bot, 'physicsTick')
+            if (digs.length) lowest = Math.min(lowest, bot.entity.position.y)
+          }
+        } finally {
+          bot.dig = dig
+        }
+        assert.strictEqual(digs.length, 2, `it dug both blocks (at ${bot.entity.position})`)
+        assert.ok(digs.every(d => d.name === 'dirt' && !d.ground && d.at.y > 4), `from the ladder (${JSON.stringify(digs)})`)
+        assert.ok(lowest > 4, `holding on while it dug (it sank to ${lowest})`)
+        for (let i = 0; i < 100 && bot.entity.position.y < 6; i++) await once(bot, 'physicsTick')
+        assert.ok(bot.entity.position.y >= 6, `and climbed out onto the top (at ${bot.entity.position})`)
+      } finally {
+        bot.pathfinder.setGoal(null)
+        bot.stopDigging()
+        bot.clearControlStates()
+        for (const [pos, state] of before) bot.world.setBlockStateId(pos, state)
+      }
+    })
+
     it('isMoving', function (done) {
       bot.pathfinder.setGoal(new goals.GoalGetToBlock(targetBlock.x, targetBlock.y, targetBlock.z))
       const foo = () => {
