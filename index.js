@@ -244,6 +244,20 @@ function inject (bot) {
     path.splice(0, minI)
   }
 
+  // How many nodes at the start of the path are a block or more under a bot at `p`, each followed by a node
+  // straight over it. A node with something to dig or place is not counted, nor any after it.
+  function nodesSwumPast (p) {
+    let passed = 0
+    while (passed + 1 < path.length) {
+      const node = path[passed]
+      const next = path[passed + 1]
+      if (node.y - p.y > -1 || node.toBreak.length > 0 || node.toPlace.length > 0) break
+      if (Math.floor(next.x) !== Math.floor(node.x) || Math.floor(next.z) !== Math.floor(node.z) || next.y <= node.y) break
+      passed++
+    }
+    return passed
+  }
+
   function isPositionNearPath (pos, path) {
     let prevNode = null
     for (const node of path) {
@@ -581,6 +595,18 @@ function inject (bot) {
           .catch(_ignoreError => {})
       }
       return
+    }
+
+    // Swimming up, the bot rises as it crosses to the next node, and can be a block or more over it when it gets
+    // there. The nodes on up the same column of water that it is as far over are behind it: the next one is the
+    // first it has yet to rise to.
+    if (bot.entity.isInWater && Math.abs(nextPoint.x - p.x) <= 0.35 && Math.abs(nextPoint.z - p.z) <= 0.35) {
+      const passed = nodesSwumPast(p)
+      if (passed > 0) {
+        path.splice(0, passed)
+        nextPoint = path[0]
+        lastNodeTime = performance.now()
+      }
     }
 
     let dx = nextPoint.x - p.x
