@@ -467,6 +467,46 @@ describe('pathfinder util functions', function () {
       await bot.pathfinder.goto(new goals.GoalGetToBlock(targetBlock.x, targetBlock.y, targetBlock.z))
     })
 
+    // A route can lie along the bottom of deep water, planned from a bot that was on the bottom and is swimming
+    // up: it comes over the first node a block too high to reach it, and no nearer by swimming.
+    it('a bot floating over a route along the bottom sinks to it and keeps to the bottom', async function () {
+      this.timeout(30000)
+      const x = Math.floor(spawnPos.x)
+      const z = Math.floor(spawnPos.z)
+      // A pond four blocks long and four deep in bedrock, roofed with bedrock, with a doorway in its far end
+      // at the bottom and a dry room past it
+      const cells = []
+      for (let dx = -1; dx <= 7; dx++) {
+        for (let dz = -1; dz <= 1; dz++) {
+          for (let y = 1; y <= 6; y++) cells.push(new Vec3(x + dx, y, z + dz))
+        }
+      }
+      const before = cells.map(pos => [pos, bot.blockAt(pos).stateId])
+      for (const pos of cells) {
+        const pond = pos.x >= x && pos.x <= x + 3 && pos.z === z && pos.y <= 4
+        const room = pos.x >= x + 4 && pos.x <= x + 6 && pos.z === z && pos.y <= 2
+        bot.world.setBlockStateId(pos, mcData.blocksByName[pond ? 'water' : room ? 'air' : 'bedrock'].defaultState)
+      }
+      try {
+        // Just off the bottom, and rising
+        bot.entity.position = new Vec3(x + 0.5, 1.9, z + 0.5)
+        bot.pathfinder.setGoal(new goals.GoalBlock(x + 6, 1, z))
+        let there = false
+        let ticks = 0
+        const track = []
+        for (; ticks < 140 && !there; ticks++) {
+          await once(bot, 'physicsTick')
+          there = bot.entity.position.x >= x + 5
+          if (ticks % 5 === 0) track.push(`${bot.entity.position.x.toFixed(2)},${bot.entity.position.y.toFixed(2)}`)
+        }
+        assert.ok(there, `it came out into the room (at ${bot.entity.position} after ${ticks} ticks: ${track.join(' ')})`)
+      } finally {
+        bot.pathfinder.setGoal(null)
+        bot.clearControlStates()
+        for (const [pos, state] of before) bot.world.setBlockStateId(pos, state)
+      }
+    })
+
     it('isMoving', function (done) {
       bot.pathfinder.setGoal(new goals.GoalGetToBlock(targetBlock.x, targetBlock.y, targetBlock.z))
       const foo = () => {
