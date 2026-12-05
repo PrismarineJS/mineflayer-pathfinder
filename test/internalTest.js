@@ -508,6 +508,51 @@ describe('pathfinder util functions', function () {
       }
       bot.on('physicTick', foo)
     })
+
+    // A bot rises as it swims across, and can be over the next node of its route by more than the block that
+    // counts as reaching it. The nodes on up the column that it is past already are passed by.
+    it('a bot that has swum up past the next nodes of its route goes on from the one it has yet to reach', async function () {
+      this.timeout(30000)
+      // A dig of the test before can still be under way: it ends first
+      for (let i = 0; i < 300 && bot.pathfinder.isMining(); i++) await once(bot, 'physicsTick')
+      const x = Math.floor(spawnPos.x)
+      const z = Math.floor(spawnPos.z)
+      // A pond two blocks long and five deep in bedrock, with a step of bedrock on the floor at one end and the
+      // water open to the air a block higher over that end, bedrock over the other, and the goal on the bedrock
+      // past the open end
+      const cells = []
+      for (let dx = -1; dx <= 3; dx++) {
+        for (let dz = -1; dz <= 1; dz++) {
+          for (let y = 1; y <= 9; y++) cells.push(new Vec3(x + dx, y, z + dz))
+        }
+      }
+      const before = cells.map(pos => [pos, bot.blockAt(pos).stateId])
+      for (const pos of cells) {
+        const pond = (pos.x === x || pos.x === x + 1) && pos.z === z && pos.y <= 5 && !(pos.x === x + 1 && pos.y === 1)
+        bot.world.setBlockStateId(pos, mcData.blocksByName[pond ? 'water' : pos.y <= 6 ? 'bedrock' : 'air'].defaultState)
+      }
+      bot.world.setBlockStateId(new Vec3(x + 1, 6, z), mcData.blocksByName.water.defaultState)
+      try {
+        // On the floor, against the step: the route starts up onto the step, and the bot has risen well over it
+        // by the time it is across
+        bot.entity.position = new Vec3(x + 0.69, 1, z + 0.5)
+        bot.pathfinder.setGoal(new goals.GoalBlock(x + 2, 7, z))
+        let out = false
+        let ticks = 0
+        const track = []
+        // Sooner than a route dropped as stuck, and planned again from the top of the water, would bring it out
+        for (; ticks < 80 && !out; ticks++) {
+          await once(bot, 'physicsTick')
+          out = bot.entity.onGround && bot.entity.position.x >= x + 2
+          if (ticks % 5 === 0) track.push(`${bot.entity.position.x.toFixed(2)},${bot.entity.position.y.toFixed(2)}`)
+        }
+        assert.ok(out, `it climbed out of the pond (at ${bot.entity.position} after ${ticks} ticks: ${track.join(' ')})`)
+      } finally {
+        bot.pathfinder.setGoal(null)
+        bot.clearControlStates()
+        for (const [pos, state] of before) bot.world.setBlockStateId(pos, state)
+      }
+    })
   })
 
   it('bestHarvestTool', function () {
