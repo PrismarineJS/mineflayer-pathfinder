@@ -508,6 +508,64 @@ describe('pathfinder util functions', function () {
       }
       bot.on('physicTick', foo)
     })
+
+    // A route can step aside and then down into the bot's own column, digging the block the bot stands on from
+    // the cell beside it. The bot goes to that cell first: it is nearer the node that digs than the cell beside
+    // it is, and dug the block from under its own feet.
+    it('a bot over the block its second step digs steps aside before it digs', async function () {
+      this.timeout(30000)
+      for (let i = 0; i < 300 && bot.pathfinder.isMining(); i++) await once(bot, 'physicsTick')
+      const x = Math.floor(spawnPos.x)
+      const z = Math.floor(spawnPos.z)
+      // A shaft in bedrock two cells long: the bot on two blocks of dirt, and beside it a cell to stand in
+      const cells = []
+      for (let dx = -1; dx <= 1; dx++) {
+        for (let dz = -1; dz <= 2; dz++) {
+          for (let y = 1; y <= 5; y++) cells.push(new Vec3(x + dx, y, z + dz))
+        }
+      }
+      const before = cells.map(pos => [pos, bot.blockAt(pos).stateId])
+      for (const pos of cells) {
+        const shaft = pos.x === x && (pos.z === z || pos.z === z + 1) && (pos.y === 3 || pos.y === 4)
+        const dirt = pos.x === x && pos.z === z && pos.y <= 2
+        bot.world.setBlockStateId(pos, mcData.blocksByName[shaft ? 'air' : dirt ? 'dirt' : 'bedrock'].defaultState)
+      }
+      const { movements } = bot.pathfinder
+      const { getMoveDown } = movements
+      // No digging straight down, so the way to the cell under the bot is aside and back down
+      movements.getMoveDown = () => {}
+      // A search that takes more than one tick, so its route is fitted to where the bot is when it comes
+      const { tickTimeout } = bot.pathfinder
+      bot.pathfinder.tickTimeout = 1
+      const { getNeighbors } = movements
+      movements.getNeighbors = function (...args) {
+        const until = performance.now() + 2
+        while (performance.now() < until);
+        return getNeighbors.apply(this, args)
+      }
+      const { dig } = bot
+      const dug = []
+      bot.dig = async (block) => {
+        dug.push({ block: block.position.clone(), feet: bot.entity.position.clone() })
+        bot.world.setBlockStateId(block.position, mcData.blocksByName.air.defaultState)
+      }
+      try {
+        bot.entity.position = new Vec3(x + 0.5, 3, z + 0.5)
+        bot.pathfinder.setGoal(new goals.GoalBlock(x, 2, z))
+        for (let i = 0; i < 200 && dug.length === 0; i++) await once(bot, 'physicsTick')
+        assert.strictEqual(dug.length, 1, 'it dug the block')
+        assert.ok(dug[0].block.equals(new Vec3(x, 2, z)), `the block under where it stood (${dug[0].block})`)
+        assert.strictEqual(Math.floor(dug[0].feet.z), z + 1, `from the cell beside it (feet at ${dug[0].feet})`)
+      } finally {
+        bot.pathfinder.setGoal(null)
+        bot.clearControlStates()
+        bot.dig = dig
+        bot.pathfinder.tickTimeout = tickTimeout
+        movements.getNeighbors = getNeighbors
+        movements.getMoveDown = getMoveDown
+        for (const [pos, state] of before) bot.world.setBlockStateId(pos, state)
+      }
+    })
   })
 
   it('bestHarvestTool', function () {

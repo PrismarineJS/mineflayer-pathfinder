@@ -238,7 +238,10 @@ function inject (bot) {
       const n2 = path[minI + 1]
       const d2 = bot.entity.position.distanceSquared(n2)
       const d12 = n1.distanceSquared(n2)
-      minI += d12 > d2 || reached ? 1 : 0
+      // A node that digs or places is worked from the node before it, so the bot goes to that node first,
+      // however near the next one it is: the next may dig the very block the bot stands on.
+      const works = n2.toBreak.length !== 0 || n2.toPlace.length !== 0
+      minI += (d12 > d2 && !works) || reached ? 1 : 0
     }
 
     path.splice(0, minI)
