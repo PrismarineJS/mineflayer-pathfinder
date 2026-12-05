@@ -72,6 +72,17 @@ describe('water exit movements', () => {
     assert.ok(!dug || dug.cost > out.cost, 'cheaper than digging into the bank from the water')
   })
 
+  it('does not climb out over a roof that leaves a dry hole', () => {
+    // Dirt over the water: broken, it leaves air, and the bank's top is out of a swimmer's reach from the water.
+    const movements = movementsFor({ '0,0,0': 'water', '0,1,0': 'dirt', '1,0,0': 'stone', '1,1,0': 'stone' })
+    movements.canDig = true
+    movements.bot.pathfinder = { bestHarvestTool: () => null }
+    movements.bot.entity = { effects: [] }
+    const neighbors = []
+    movements.getMoveWaterExit(start, neighbors)
+    assert.ok(!neighbors.some(n => n.y === 2), 'no climb onto the bank a block above the water')
+  })
+
   it('does not climb out over a roof it may not break', () => {
     const movements = movementsFor({ '0,0,0': 'water', '0,1,0': 'bedrock', '1,0,0': 'stone', '1,1,0': 'stone' })
     movements.canDig = true
