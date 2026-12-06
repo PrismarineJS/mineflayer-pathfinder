@@ -80,7 +80,11 @@ function inject (bot) {
       const dy = startPos.y - p.y
       const b = bot.blockAt(p) // The block we are standing in
       // Offset the floored bot position by one if we are standing on a block that has not the full height but is solid
-      const offset = (b && dy > 0.001 && bot.entity.onGround && !stateMovements.emptyBlocks.has(b.type)) ? 1 : 0
+      let offset = (b && dy > 0.001 && bot.entity.onGround && !stateMovements.emptyBlocks.has(b.type)) ? 1 : 0
+      // In the air, the cell the feet are in can hold a full block placed under the bot as it rises: a pillar's
+      // block whose update arrived while the bot was still going up past it. The bot is about to stand on it, so the
+      // search starts on top of it rather than inside it, where no move but digging leads anywhere
+      if (!offset && b && dy > 0.001 && !bot.entity.onGround && b.boundingBox === 'block') offset = 1
       start = new Move(p.x, p.y + offset, p.z, movements.countScaffoldingItems(), 0)
     }
     if (movements.allowEntityDetection) {
