@@ -435,6 +435,21 @@ describe('pathfinder util functions', function () {
       setTimeout(() => done())
     })
 
+    it('a search started in the air with the feet in a full block starts on top of it', function () {
+      // As a pillar's block placed under the bot can land on the client while the bot is still rising past it
+      const goal = new goals.GoalBlock(targetBlock.x, targetBlock.y + 1, targetBlock.z)
+      const inside = new Vec3(targetBlock.x + 0.5, targetBlock.y + 0.4, targetBlock.z + 0.5)
+      const wasOnGround = bot.entity.onGround
+      bot.entity.onGround = false
+      try {
+        const { value: { result } } = bot.pathfinder.getPathFromTo(bot.pathfinder.movements, inside, goal).next()
+        assert.strictEqual(result.status, 'success')
+        assert.strictEqual(result.path.length, 0, 'already standing where the goal is, on top of the block')
+      } finally {
+        bot.entity.onGround = wasOnGround
+      }
+    })
+
     it('Goto', async function () {
       this.timeout(3000)
       this.slow(1500)
