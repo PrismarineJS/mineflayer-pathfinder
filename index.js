@@ -426,6 +426,33 @@ function inject (bot) {
     }
   })
 
+  // How far a bot drifts once it lets go of the keys, for each block a tick it moves (its speed as the tick ends):
+  // its speed keeps a share of itself each tick, 0.91 in the air and 0.546 on ordinary ground, which adds up to
+  // about eleven ticks of it in the air and two on the ground.
+  const AIR_DRIFT = 11
+  const GROUND_DRIFT = 2.2
+  // How far off the middle of a column of vines, toward the wall they hang on, the walk down it aims.
+  const VINE_WALL_SIDE = 0.1
+
+  // The walk to `to` that drops through a climbable block with no collision box, a vine, ends in a column of vines
+  // that slows the fall. Returns the way to the wall the vines hang on ({ x, z }, both 0 if there is none), or null
+  // for any other walk.
+  function vineDrop (from, to) {
+    if (from.y - to.y < 1) return null
+    const cell = new Vec3(Math.floor(to.x), 0, Math.floor(to.z))
+    for (let y = Math.floor(from.y) - 1; y >= Math.floor(to.y); y--) {
+      cell.y = y
+      const block = stateMovements.getBlock(cell, 0, 0, 0)
+      if (!block.climbable || block.physical) continue
+      const wall = { x: 0, z: 0 }
+      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        if (stateMovements.getBlock(cell, dx, 0, dz).physical) { wall.x += dx; wall.z += dz }
+      }
+      return wall
+    }
+    return null
+  }
+
   function monitorMovement () {
     // Test freemotion
     if (stateMovements && stateMovements.allowFreeMotion && stateGoal && stateGoal.entity) {
@@ -614,6 +641,10 @@ function inject (bot) {
       dz = nextPoint.z - p.z
     }
 
+    let vines
+    // The step before a drop onto vines is walked, not sprinted: a server that runs the player's movement itself can
+    // keep it sprinting for some ticks after the bot lets go, and carry it out over the column.
+    const sprintable = stateMovements.allowSprinting && !(path.length > 1 && vineDrop(nextPoint, path[1]))
     bot.look(Math.atan2(-dx, -dz), 0)
     bot.setControlState('forward', true)
     bot.setControlState('jump', false)
@@ -622,10 +653,24 @@ function inject (bot) {
       if (Math.abs(dx) <= 0.35 && Math.abs(dz) <= 0.35) bot.setControlState('forward', false)
       bot.setControlState('jump', true)
       bot.setControlState('sprint', false)
-    } else if (stateMovements.allowSprinting && physics.canStraightLine(path, true)) {
+    } else if ((vines = vineDrop(p, nextPoint))) {
+      // A column of vines is one block wide, and the bot reaches it at walking speed, without a jump, steering for
+      // where it would come to rest rather than where it is: off the top, a fall in vines keeps its speed sideways
+      // long enough to carry it out of the column. It aims a little off the middle toward the wall the vines hang
+      // on, which bounds the column on that side, and lets go of the keys once it would stop there: it creeps off
+      // the top and slides down.
+      bot.setControlState('jump', false)
+      bot.setControlState('sprint', false)
+      const v = bot.entity.velocity
+      const drift = bot.entity.onGround ? GROUND_DRIFT : AIR_DRIFT
+      const restX = nextPoint.x + vines.x * VINE_WALL_SIDE - (p.x + v.x * drift)
+      const restZ = nextPoint.z + vines.z * VINE_WALL_SIDE - (p.z + v.z * drift)
+      if (Math.abs(restX) < 0.08 && Math.abs(restZ) < 0.08) bot.setControlState('forward', false)
+      else bot.look(Math.atan2(-restX, -restZ), 0)
+    } else if (sprintable && physics.canStraightLine(path, true)) {
       bot.setControlState('jump', false)
       bot.setControlState('sprint', true)
-    } else if (stateMovements.allowSprinting && physics.canSprintJump(path)) {
+    } else if (sprintable && physics.canSprintJump(path)) {
       bot.setControlState('jump', true)
       bot.setControlState('sprint', true)
     } else if (physics.canStraightLine(path)) {
