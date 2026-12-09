@@ -119,6 +119,25 @@ function inject (bot) {
     bot.removeAllListeners('diggingCompleted', detectDiggingStopped)
   }
 
+  // A path is planned again from where the bot is. In the air that is a cell it is about to fall out of: at the
+  // top of a jump in a shaft one block wide, over a pillar's block that did not take, no move leads anywhere from
+  // there and the search finds no path at all. So the search waits for the bot to land, which takes a moment.
+  // Swimming or on a ladder the bot is planned for at once, and a bot not down after a while is planned for where
+  // it is.
+  const LANDING_WAIT = 2000
+  let airborneSince = null
+  function waitingToLand () {
+    const feet = bot.blockAt(bot.entity.position.floored(), false)
+    const climbing = Boolean(feet && stateMovements?.climbables.has(feet.type))
+    if (bot.entity.onGround || bot.entity.isInWater || climbing) {
+      airborneSince = null
+      return false
+    }
+    const now = performance.now()
+    if (airborneSince === null) airborneSince = now
+    return now - airborneSince < LANDING_WAIT
+  }
+
   function resetPath (reason, clearStates = true) {
     if (!stopPathing && path.length > 0) bot.emit('path_reset', reason)
     path = []
@@ -129,6 +148,7 @@ function inject (bot) {
     }
     placing = false
     pathUpdated = false
+    airborneSince = null
     astarContext = null
     lockEquipItem.release()
     lockPlaceBlock.release()
@@ -472,7 +492,7 @@ function inject (bot) {
             stateGoal = null
             fullStop()
           }
-        } else if (!pathUpdated) {
+        } else if (!pathUpdated && !waitingToLand()) {
           const results = bot.pathfinder.getPathTo(stateMovements, stateGoal)
           bot.emit('path_update', results)
           path = results.path
