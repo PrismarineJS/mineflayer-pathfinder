@@ -483,6 +483,13 @@ function inject (bot) {
     }
 
     if (path.length === 0) {
+      // With a goal and no route to walk this tick, as while a search goes on over several ticks, the keys still
+      // held are those of a route that is gone. The bot lets go of them and stands until it has a route: held,
+      // they walk it on unsteered, off whatever edge is ahead. A swimming bot keeps the jump key, to stay afloat.
+      if (stateGoal && stateMovements) {
+        for (const control of ['forward', 'back', 'left', 'right', 'sprint']) bot.setControlState(control, false)
+        if (!bot.entity.isInWater) bot.setControlState('jump', false)
+      }
       return
     }
 
