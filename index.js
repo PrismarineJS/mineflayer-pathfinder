@@ -245,7 +245,8 @@ function inject (bot) {
   }
 
   function isPositionNearPath (pos, path) {
-    let prevNode = null
+    const blockCenter = pos.offset(0.5, 0.5, 0.5)
+    let prevNode = bot.entity?.position ?? null
     for (const node of path) {
       let comparisonPoint = null
       if (
@@ -268,22 +269,23 @@ function inject (bot) {
         const minBound = prevNode.min(node)
         const maxBound = prevNode.max(node)
         if (
-          pos.x - 0.5 < minBound.x - 1 ||
-          pos.x - 0.5 > maxBound.x + 1 ||
-          pos.y - 0.5 < minBound.y - 2 ||
-          pos.y - 0.5 > maxBound.y + 2 ||
-          pos.z - 0.5 < minBound.z - 1 ||
-          pos.z - 0.5 > maxBound.z + 1
+          blockCenter.x < minBound.x - 1 ||
+          blockCenter.x > maxBound.x + 1 ||
+          blockCenter.y < minBound.y - 2 ||
+          blockCenter.y > maxBound.y + 2 ||
+          blockCenter.z < minBound.z - 1 ||
+          blockCenter.z > maxBound.z + 1
         ) {
+          prevNode = node
           continue
         }
 
-        comparisonPoint = closestPointOnLineSegment(pos, prevNode, node)
+        comparisonPoint = closestPointOnLineSegment(blockCenter, prevNode, node)
       }
 
-      const dx = Math.abs(comparisonPoint.x - pos.x - 0.5)
-      const dy = Math.abs(comparisonPoint.y - pos.y - 0.5)
-      const dz = Math.abs(comparisonPoint.z - pos.z - 0.5)
+      const dx = Math.abs(comparisonPoint.x - blockCenter.x)
+      const dy = Math.abs(comparisonPoint.y - blockCenter.y)
+      const dz = Math.abs(comparisonPoint.z - blockCenter.z)
       if (dx <= 1 && dy <= 2 && dz <= 1) return true
 
       prevNode = node
@@ -293,20 +295,21 @@ function inject (bot) {
   }
 
   function closestPointOnLineSegment (point, segmentStart, segmentEnd) {
-    const segmentLength = segmentEnd.minus(segmentStart).norm()
+    const segment = segmentEnd.minus(segmentStart)
+    const segmentLengthSq = segment.dot(segment)
 
-    if (segmentLength === 0) {
+    if (segmentLengthSq === 0) {
       return segmentStart
     }
 
     // t is like an interpolation from segmentStart to segmentEnd
     //  for the closest point on the line
-    let t = (point.minus(segmentStart)).dot(segmentEnd.minus(segmentStart)) / segmentLength
+    let t = point.minus(segmentStart).dot(segment) / segmentLengthSq
 
     // bound t to be on the segment
     t = Math.max(0, Math.min(1, t))
 
-    return segmentStart.plus(segmentEnd.minus(segmentStart).scaled(t))
+    return segmentStart.plus(segment.scaled(t))
   }
 
   // Return the average x/z position of the highest standing positions
