@@ -482,7 +482,7 @@ function inject (bot) {
     // if we are digging we may take longer.
     if (!digging && performance.now() - lastNodeTime > 3500) {
       // should never take this long to go to the next node
-      resetpath('stuck')
+      resetPath('stuck')
     }
   }
 
