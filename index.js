@@ -411,15 +411,19 @@ function inject (bot) {
   bot.on('blockUpdate', (oldBlock, newBlock) => {
     if (!oldBlock || !newBlock) return
     if (isPositionNearPath(oldBlock.position, path) && oldBlock.type !== newBlock.type) {
-      // The block the path is digging, now gone: the path already allowed for that. Planning again after
-      // every block of a long dig stalls the bot, and the new plan can set off another way each time. What a
-      // new plan did that is still needed is done here: the steps past a dig are left where the search put
-      // them, not on the spot to stand on, until the dig is done (postProcessPath stops at it). Not while the
-      // search is still running, though: it goes on from what it had worked out before the block went, and the
-      // rest of the route it hands on is planned round the block that is now gone. Walking to a block buried in
-      // stone, the bot dug its way in and then waited on that search until it ran out of time.
-      if (plannedDig && !astartTimedout && oldBlock.position.equals(plannedDig) && newBlock.boundingBox === 'empty') {
+      // The block the path is digging, now gone: the path already allowed for that, so it is kept. What a new plan
+      // did that is still needed is done here: the steps past a dig are left where the search put them, not on the
+      // spot to stand on, until the dig is done (postProcessPath stops at it). A search still running goes on from
+      // the world as it was before the block went, so the routes it hands on are planned round a block that is gone:
+      // that search is dropped, the bot walks on the route it has, and where that route ends a new search starts
+      // from the world as it is (pathUpdated).
+      if (plannedDig && oldBlock.position.equals(plannedDig) && newBlock.boundingBox === 'empty') {
         plannedDig = null
+        if (astartTimedout) {
+          astarContext = null
+          astartTimedout = false
+          pathUpdated = false
+        }
         path = postProcessPath(path)
         return
       }

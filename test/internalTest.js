@@ -475,8 +475,10 @@ describe('pathfinder util functions', function () {
     })
 
     // While the search for the rest of the route is still running, its own dig is news to it: the search goes on
-    // from what it had worked out before the block went, so the route is planned again instead.
-    it('plans again for a block it digs while the search is still running', async function () {
+    // from what it had worked out before the block went. That search is dropped and the bot walks on the route it
+    // has, which allowed for the dig, with a new search where it ends: no dig is stopped, nor the path dropped,
+    // and the bot doesn't stand waiting on a search planned round a block that is gone.
+    it('digs through a wall while the search is still running, without stopping a dig or dropping the path', async function () {
       this.timeout(10000)
       const wall = []
       for (let z = 0; z < 16; z++) for (let y = 1; y <= 3; y++) wall.push(new Vec3(Math.floor(spawnPos.x) + 2, y, z))
@@ -499,12 +501,20 @@ describe('pathfinder util functions', function () {
       const onUpdate = r => { if (searching === null) searching = r.status === 'partial' }
       bot.on('path_reset', onReset)
       bot.on('path_update', onUpdate)
+      const { stopDigging } = bot
+      let stopped = 0
+      bot.stopDigging = () => { stopped++ }
+      const wallX = Math.floor(spawnPos.x) + 2
       try {
         bot.pathfinder.setGoal(new goals.GoalBlock(Math.floor(spawnPos.x) + 12, 1, Math.floor(spawnPos.z)))
-        for (let i = 0; i < 200 && !resets.includes('block_updated'); i++) await once(bot, 'physicsTick')
+        let ticks = 0
+        for (; ticks < 100 && bot.entity.position.x < wallX + 2; ticks++) await once(bot, 'physicsTick')
         assert.strictEqual(searching, true, 'the first route handed on was a part one, the search still running')
-        assert.ok(resets.includes('block_updated'), 'the route is planned again after its own dig')
+        assert.ok(bot.entity.position.x >= wallX + 2, `through the wall in ${ticks} ticks, at ${bot.entity.position}`)
+        assert.deepStrictEqual(resets.filter(reason => reason === 'block_updated'), [], 'the path is not dropped for its own digs')
+        assert.strictEqual(stopped, 0, 'no dig was stopped')
       } finally {
+        bot.stopDigging = stopDigging
         bot.removeListener('path_reset', onReset)
         bot.removeListener('path_update', onUpdate)
         bot.pathfinder.setGoal(null)
