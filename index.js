@@ -25,6 +25,9 @@ function inject (bot) {
   let digging = false
   // The block being dug for the path: its update is the plan going as planned, not news to plan again for
   let plannedDig = null
+  // A search to start again from the world as it is, on the next tick: one was running when the path's own dig
+  // opened a block, and it goes on from the world as it was before
+  let searchAgain = false
   let placing = false
   let placingBlock = null
   let lastNodeTime = performance.now()
@@ -133,6 +136,7 @@ function inject (bot) {
     placing = false
     pathUpdated = false
     astarContext = null
+    searchAgain = false
     lockEquipItem.release()
     lockPlaceBlock.release()
     lockUseBlock.release()
@@ -415,14 +419,14 @@ function inject (bot) {
       // did that is still needed is done here: the steps past a dig are left where the search put them, not on the
       // spot to stand on, until the dig is done (postProcessPath stops at it). A search still running goes on from
       // the world as it was before the block went, so the routes it hands on are planned round a block that is gone:
-      // that search is dropped, the bot walks on the route it has, and where that route ends a new search starts
-      // from the world as it is (pathUpdated).
+      // a new search starts from the world as it is on the next tick, and its routes take the place of the one being
+      // walked (searchAgain). The path isn't reset for it, so a dig under way goes on.
       if (plannedDig && oldBlock.position.equals(plannedDig) && newBlock.boundingBox === 'empty') {
         plannedDig = null
         if (astartTimedout) {
           astarContext = null
           astartTimedout = false
-          pathUpdated = false
+          searchAgain = true
         }
         path = postProcessPath(path)
         return
@@ -468,7 +472,16 @@ function inject (bot) {
       }
     }
 
-    if (astarContext && astartTimedout) {
+    if (searchAgain) {
+      searchAgain = false
+      if (stateGoal && stateMovements) {
+        const results = bot.pathfinder.getPathTo(stateMovements, stateGoal)
+        bot.emit('path_update', results)
+        path = results.path
+        astartTimedout = results.status === 'partial'
+        pathUpdated = true
+      }
+    } else if (astarContext && astartTimedout) {
       const results = astarContext.compute()
       results.path = postProcessPath(results.path)
       pathFromPlayer(results.path)

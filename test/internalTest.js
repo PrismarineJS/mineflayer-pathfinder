@@ -475,9 +475,8 @@ describe('pathfinder util functions', function () {
     })
 
     // While the search for the rest of the route is still running, its own dig is news to it: the search goes on
-    // from what it had worked out before the block went. That search is dropped and the bot walks on the route it
-    // has, which allowed for the dig, with a new search where it ends: no dig is stopped, nor the path dropped,
-    // and the bot doesn't stand waiting on a search planned round a block that is gone.
+    // from what it had worked out before the block went. A new search starts from the world as it is, at once,
+    // and the path isn't reset for it: no dig is stopped, nor the path dropped.
     it('digs through a wall while the search is still running, without stopping a dig or dropping the path', async function () {
       this.timeout(10000)
       const wall = []
@@ -491,29 +490,49 @@ describe('pathfinder util functions', function () {
       // first block of the wall is dug.
       bot.pathfinder.tickTimeout = 0.01
       let searching = null
+      // Each dig that opens a block while a search runs, and how many ticks pass before a new search starts
+      let ticks = 0
+      let lastStatus = null
+      let digWhileSearching = null
+      const searchDelays = []
+      const onTick = () => { ticks++ }
+      const { getPathFromTo } = bot.pathfinder
+      bot.pathfinder.getPathFromTo = function (...args) {
+        if (digWhileSearching !== null) searchDelays.push(ticks - digWhileSearching)
+        digWhileSearching = null
+        return getPathFromTo.apply(this, args)
+      }
       bot.dig = async (block) => {
         for (let i = 0; i < 3; i++) await once(bot, 'physicsTick')
         bot.world.setBlockStateId(block.position, mcData.blocksByName.air.defaultState)
+        if (lastStatus === 'partial' && digWhileSearching === null) digWhileSearching = ticks
         bot.emit('diggingCompleted', bot.blockAt(block.position))
       }
       const resets = []
       const onReset = reason => resets.push(reason)
-      const onUpdate = r => { if (searching === null) searching = r.status === 'partial' }
+      const onUpdate = r => {
+        if (searching === null) searching = r.status === 'partial'
+        lastStatus = r.status
+      }
       bot.on('path_reset', onReset)
       bot.on('path_update', onUpdate)
+      bot.on('physicsTick', onTick)
       const { stopDigging } = bot
       let stopped = 0
       bot.stopDigging = () => { stopped++ }
       const wallX = Math.floor(spawnPos.x) + 2
       try {
         bot.pathfinder.setGoal(new goals.GoalBlock(Math.floor(spawnPos.x) + 12, 1, Math.floor(spawnPos.z)))
-        let ticks = 0
-        for (; ticks < 100 && bot.entity.position.x < wallX + 2; ticks++) await once(bot, 'physicsTick')
+        for (let i = 0; i < 100 && bot.entity.position.x < wallX + 2; i++) await once(bot, 'physicsTick')
         assert.strictEqual(searching, true, 'the first route handed on was a part one, the search still running')
+        assert.ok(searchDelays.length > 0, 'a dig opened a block while a search was running')
+        assert.ok(searchDelays.every(delay => delay <= 2), `a new search started at once after each, ticks: ${searchDelays}`)
         assert.ok(bot.entity.position.x >= wallX + 2, `through the wall in ${ticks} ticks, at ${bot.entity.position}`)
         assert.deepStrictEqual(resets.filter(reason => reason === 'block_updated'), [], 'the path is not dropped for its own digs')
         assert.strictEqual(stopped, 0, 'no dig was stopped')
       } finally {
+        bot.pathfinder.getPathFromTo = getPathFromTo
+        bot.removeListener('physicsTick', onTick)
         bot.stopDigging = stopDigging
         bot.removeListener('path_reset', onReset)
         bot.removeListener('path_update', onUpdate)
