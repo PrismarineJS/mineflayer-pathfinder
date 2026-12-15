@@ -476,7 +476,7 @@ function inject (bot) {
       return
     }
 
-    moveToNextNode();
+    moveToNextNode()
 
     // check for futility
     // if we are digging we may take longer.
