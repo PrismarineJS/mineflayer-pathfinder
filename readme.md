@@ -76,9 +76,14 @@ Also, **for now**, there is only the `pathfinder` module, `movements` and `goals
 
 # Functions:
 
-### bot.pathfinder.goto(goal)
+### bot.pathfinder.goto(goal, options)
 Returns a Promise with the path result. Resolves when the goal is reached. Rejects on error.
  * `goal` - Goal instance
+ * `options` - optional watchdog settings:
+   * `timeout` - number of milliseconds to wait for the goal to be reached. If it is not reached in time, the Promise rejects with an error named `Timeout`, pathfinding is stopped and all of goto's listeners and timers are cleaned up. No limit by default.
+   * `stallTimeout` - number of milliseconds without meaningful progress toward the goal before the Promise rejects with an error named `StallTimeout` and pathfinding is stopped. No limit by default.
+ * Both timeout options must be non-negative finite numbers; any other value throws a `TypeError`.
+ * Progress is measured from what the bot actually does, so slow movement and detours do not look like a stall: the stall timer is reset when the bot moves at least 0.1 blocks from where it last made progress, when the goal's `heuristic` for the bot's position improves by at least 0.1, or while the pathfinder reports it is mining or building. `path_update` events while the first path is being computed also count, but repeated updates from replanning after a path exists are not progress on their own.
 
 ### bot.pathfinder.bestHarvestTool(block)
 Returns the best harvesting tool in the inventory for the specified block.
