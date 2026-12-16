@@ -6,7 +6,7 @@ const minecraftData = require('minecraft-data')
 const { Vec3 } = require('vec3')
 const goto = require('../lib/goto')
 const { pathfinder } = require('../index')
-const { GoalBlock, GoalY } = require('../lib/goals')
+const { GoalBlock, GoalFollow, GoalY } = require('../lib/goals')
 
 const START = new Vec3(0.5, 64, 0.5)
 const GOAL = new GoalBlock(10, 64, 0)
@@ -220,6 +220,26 @@ describe('pathfinder goto timeouts', function () {
     assertListenersCleaned(bot)
   })
 
+  it('counts goal heuristic progress while the bot stands still', async () => {
+    const bot = createBot()
+    const target = { position: new Vec3(10.5, 64, 0.5) }
+    const goal = new GoalFollow(target, 1)
+    const promise = goto(bot, goal, { timeout: 2000, stallTimeout: 200 })
+    const outcome = promise.then(() => null, err => err)
+
+    await delay(100)
+    // The followed entity walks closer; the bot itself does not move.
+    target.position = new Vec3(2.5, 64, 0.5)
+    goal.hasChanged()
+    bot.emit('physicsTick')
+    await delay(150) // past the original deadline, before the reset one
+    bot.emit('goal_reached', goal)
+
+    assert.strictEqual(await outcome, null)
+    assert.strictEqual(bot.stopCalls, 0)
+    assertListenersCleaned(bot)
+  })
+
   it('does not count pathfinder replans as progress', async () => {
     const bot = createBot()
     const promise = goto(bot, GOAL, { timeout: 2000, stallTimeout: 80 })
@@ -258,7 +278,7 @@ describe('pathfinder goto timeouts', function () {
     assertListenersCleaned(bot)
   })
 
-  it('does not count time spent mining or building as a stall', async () => {
+  it('does not count time spent mining as a stall', async () => {
     const bot = createBot({ isMining: () => true })
     const promise = goto(bot, GOAL, { timeout: 2000, stallTimeout: 60 })
     const outcome = promise.then(() => null, err => err)
@@ -268,6 +288,43 @@ describe('pathfinder goto timeouts', function () {
 
     assert.strictEqual(await outcome, null)
     assert.strictEqual(bot.stopCalls, 0)
+    assertListenersCleaned(bot)
+  })
+
+  it('does not count time spent building as a stall', async () => {
+    const bot = createBot({ isBuilding: () => true })
+    const promise = goto(bot, GOAL, { timeout: 2000, stallTimeout: 60 })
+    const outcome = promise.then(() => null, err => err)
+
+    await delay(140) // two stall windows with the bot standing still
+    bot.emit('goal_reached', GOAL)
+
+    assert.strictEqual(await outcome, null)
+    assert.strictEqual(bot.stopCalls, 0)
+    assertListenersCleaned(bot)
+  })
+
+  it('lets in-place oscillation keep the stall timer alive, bounded by timeout', async () => {
+    const bot = createBot()
+    const promise = goto(bot, GOAL, { timeout: 250, stallTimeout: 80 })
+    const jitter = setInterval(() => {
+      // Both spots are in the same block, so the goal heuristic never improves; only movement resets the timer.
+      const x = bot.entity.position.x < 0.5 ? 0.7 : 0.3
+      bot.entity.position = new Vec3(x, 64, 0.5)
+      bot.emit('physicsTick')
+    }, 20)
+
+    try {
+      await assert.rejects(promise, (err) => {
+        assert.strictEqual(err.name, 'Timeout')
+        return true
+      })
+    } finally {
+      clearInterval(jitter)
+    }
+
+    assert.strictEqual(bot.stopCalls, 1)
+    assert.strictEqual(bot.pathfinder.goal, null)
     assertListenersCleaned(bot)
   })
 
@@ -315,15 +372,22 @@ describe('pathfinder goto timeouts', function () {
     })
   })
 
-  it('rejects invalid watchdog options without registering anything', () => {
+  it('rejects invalid watchdog options without registering anything', async () => {
     const bot = createBot()
 
-    assert.throws(() => goto(bot, GOAL, { timeout: -1 }), /non-negative finite number/)
-    assert.throws(() => goto(bot, GOAL, { timeout: '100' }), /"timeout"/)
-    assert.throws(() => goto(bot, GOAL, { stallTimeout: NaN }), /"stallTimeout"/)
+    await withTimerSpy(async ({ handles }) => {
+      await assert.rejects(goto(bot, GOAL, { timeout: -1 }), (err) => {
+        assert.ok(err instanceof TypeError)
+        assert.match(err.message, /non-negative finite number/)
+        return true
+      })
+      await assert.rejects(goto(bot, GOAL, { timeout: '100' }), /"timeout"/)
+      await assert.rejects(goto(bot, GOAL, { stallTimeout: NaN }), /"stallTimeout"/)
 
-    assert.strictEqual(bot.stopCalls, 0)
-    assertListenersCleaned(bot)
+      assert.strictEqual(handles.size, 0)
+      assert.strictEqual(bot.stopCalls, 0)
+      assertListenersCleaned(bot)
+    })
   })
 
   it('keeps ignoring a legacy callback argument', async () => {
