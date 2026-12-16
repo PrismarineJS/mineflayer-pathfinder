@@ -100,12 +100,31 @@ declare module 'mineflayer-pathfinder' {
 
 		setGoal(goal: goals.Goal | null, dynamic?: boolean): void;
 		setMovements(movements: Movements): void;
+		/** options are optional watchdog settings; no timeout by default. Invalid option values reject the returned promise with a TypeError. */
+		goto(goal: goals.Goal, options?: GotoOptions): Promise<void>;
+		/**
+		 * @deprecated the callback argument is ignored; pass options instead
+		 */
 		goto(goal: goals.Goal, callback?: Callback): Promise<void>;
 		stop(): void;
 
 		isMoving(): boolean;
 		isMining(): boolean;
 		isBuilding(): boolean;
+	}
+
+	/**
+	 * Watchdog options for goto. Both values must be non-negative finite numbers; invalid values
+	 * reject the returned promise with a TypeError.
+	 */
+	export interface GotoOptions {
+		/** reject with Timeout if the goal has not been reached within this many ms; no limit by default */
+		timeout?: number;
+		/**
+		 * reject with StallTimeout after this many ms without meaningful progress toward the goal;
+		 * no limit by default
+		 */
+		stallTimeout?: number;
 	}
 
 	export namespace goals {
