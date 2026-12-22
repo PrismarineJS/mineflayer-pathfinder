@@ -228,6 +228,7 @@ declare module 'mineflayer-pathfinder' {
 			public heuristic(node: Move): number;
 			public isEnd(node: Move): boolean;
 			public hasChanged(): boolean;
+			public hasLeft(node: Move): boolean;
 		}
 
 		export class GoalPlaceBlock extends Goal {
