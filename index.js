@@ -22,6 +22,7 @@ function inject (bot) {
   let dynamicGoal = false
   let path = []
   let pathUpdated = false
+  let placementSent = false // the click for the block being placed is out, and placeBlock says how it went
   let digging = false
   let placing = false
   let placingBlock = null
@@ -526,6 +527,8 @@ function inject (bot) {
         placing = true
         placingBlock = nextPoint.toPlace.shift()
         fullStop()
+        placementSent = false
+        lastNodeTime = performance.now()
       }
 
       // Open gates or doors
@@ -545,6 +548,12 @@ function inject (bot) {
         resetPath('no_scaffolding_blocks')
         return
       }
+      // A bot that can't get to where it places the block from (a wall between it and the edge, a roof over its jump)
+      // is stuck like on any other step
+      if (!placementSent && performance.now() - lastNodeTime > 3500) {
+        resetPath('stuck')
+        return
+      }
       if (bot.pathfinder.LOSWhenPlacingBlocks && placingBlock.y === bot.entity.position.floored().y - 1 && placingBlock.dy === 0) {
         if (!moveToEdge(new Vec3(placingBlock.x, placingBlock.y, placingBlock.z), new Vec3(placingBlock.dx, 0, placingBlock.dz))) return
       }
@@ -560,6 +569,7 @@ function inject (bot) {
             lockEquipItem.release()
             const refBlock = bot.blockAt(new Vec3(placingBlock.x, placingBlock.y, placingBlock.z), false)
             if (!lockPlaceBlock.tryAcquire()) return
+            placementSent = true
             if (interactableBlocks.includes(refBlock.name)) {
               bot.setControlState('sneak', true)
             }
