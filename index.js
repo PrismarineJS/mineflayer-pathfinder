@@ -397,6 +397,32 @@ function inject (bot) {
     return true
   }
 
+  const isLadder = pos => bot.blockAt(pos.floored(), false)?.type === ladderId
+
+  // Is the bot still on its way up onto the top of a ladder that ends a block under the next step? A ladder carries a
+  // player little past its end, so from there that step takes a jump, off the ladder's own thin top. The bot counts as
+  // close to the node there well before it stands on it, with nothing to jump from: it goes on for the spot on the
+  // ladder's top until it stands. Half a block over the ladder's end it is being carried on by what is there, an open
+  // trapdoor that is climbed like the ladder, and has no need to.
+  function climbingOntoLadder () {
+    if (bot.entity.onGround || bot.entity.isInWater || path.length < 2) return false
+    const [node, next] = path
+    if (next.y <= node.y || next.toBreak.length > 0 || next.toPlace.length > 0) return false
+    if (isLadder(node) || !isLadder(node.offset(0, -1, 0))) return false
+    return bot.entity.position.y < Math.floor(node.y) + 0.5
+  }
+
+  // A jump up off the top of a ladder is made facing the way it goes: the top is a fifth of a block deep, less with a
+  // trapdoor over it, and a bot that walks as it turns is off it before it has turned. True while the bot is turning.
+  function turnsOnLadder (yaw, next) {
+    const p = bot.entity.position
+    if (!bot.entity.onGround || next.y - p.y < 0.5 || isLadder(p) || !isLadder(p.offset(0, -0.01, 0))) return false
+    if (Math.cos(yaw - bot.entity.yaw) > 0.995) return false
+    bot.clearControlStates()
+    bot.look(yaw, 0)
+    return true
+  }
+
   function stop () {
     stopPathing = false
     stateGoal = null
@@ -586,7 +612,7 @@ function inject (bot) {
     let dx = nextPoint.x - p.x
     const dy = nextPoint.y - p.y
     let dz = nextPoint.z - p.z
-    if (Math.abs(dx) <= 0.35 && Math.abs(dz) <= 0.35 && Math.abs(dy) < (bot.entity.isInWater && dy > 0 ? 0.25 : 1)) {
+    if (Math.abs(dx) <= 0.35 && Math.abs(dz) <= 0.35 && Math.abs(dy) < (bot.entity.isInWater && dy > 0 ? 0.25 : 1) && !climbingOntoLadder()) {
       // arrived at next point
       lastNodeTime = performance.now()
       if (stopPathing) {
@@ -614,6 +640,7 @@ function inject (bot) {
       dz = nextPoint.z - p.z
     }
 
+    if (turnsOnLadder(Math.atan2(-dx, -dz), nextPoint)) return
     bot.look(Math.atan2(-dx, -dz), 0)
     bot.setControlState('forward', true)
     bot.setControlState('jump', false)
