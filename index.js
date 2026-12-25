@@ -426,6 +426,20 @@ function inject (bot) {
     }
   })
 
+  // Is the bot still coming down onto a node from which the way goes on slantwise past a corner with nothing under it?
+  // It counts as close to the node from nearly a block over it. The next step taken from there, the speed it has carries
+  // it on across the node as it falls, and it comes down at the far edge at a run, with the drop inside the corner beside
+  // it. So it steers for the node until it stands there.
+  function comingDownByADrop () {
+    if (bot.entity.onGround || bot.entity.isInWater || path.length < 2) return false
+    const [node, next] = path
+    const dx = Math.floor(next.x) - Math.floor(node.x)
+    const dz = Math.floor(next.z) - Math.floor(node.z)
+    if (Math.abs(dx) !== 1 || Math.abs(dz) !== 1 || bot.entity.position.y - node.y < 0.01) return false
+    const drops = (x, z) => ![0, -1].some(y => bot.blockAt(node.floored().offset(x, y, z), false)?.boundingBox === 'block')
+    return drops(dx, 0) || drops(0, dz)
+  }
+
   function monitorMovement () {
     // Test freemotion
     if (stateMovements && stateMovements.allowFreeMotion && stateGoal && stateGoal.entity) {
@@ -586,7 +600,7 @@ function inject (bot) {
     let dx = nextPoint.x - p.x
     const dy = nextPoint.y - p.y
     let dz = nextPoint.z - p.z
-    if (Math.abs(dx) <= 0.35 && Math.abs(dz) <= 0.35 && Math.abs(dy) < (bot.entity.isInWater && dy > 0 ? 0.25 : 1)) {
+    if (Math.abs(dx) <= 0.35 && Math.abs(dz) <= 0.35 && Math.abs(dy) < (bot.entity.isInWater && dy > 0 ? 0.25 : 1) && !comingDownByADrop()) {
       // arrived at next point
       lastNodeTime = performance.now()
       if (stopPathing) {
