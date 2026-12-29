@@ -586,7 +586,13 @@ function inject (bot) {
     let dx = nextPoint.x - p.x
     const dy = nextPoint.y - p.y
     let dz = nextPoint.z - p.z
-    if (Math.abs(dx) <= 0.35 && Math.abs(dz) <= 0.35 && Math.abs(dy) < (bot.entity.isInWater && dy > 0 ? 0.25 : 1)) {
+    // The goal asks for the cell the route ends in, and where a block is higher on one side the spot to stand on there is
+    // off the middle: a bot on the edge of a bed is close to that spot with its middle still over the next cell. It isn't
+    // there yet. Taken as arrived, it planned the same single step again on every tick and never took it.
+    const besideTheEnd = path.length === 1 && !stopPathing && !bot.entity.isInWater && stateGoal &&
+      !stateGoal.isEnd(p.floored()) && !stateGoal.isEnd(p.floored().offset(0, 1, 0)) &&
+      (Math.floor(nextPoint.x) !== Math.floor(p.x) || Math.floor(nextPoint.z) !== Math.floor(p.z))
+    if (Math.abs(dx) <= 0.35 && Math.abs(dz) <= 0.35 && Math.abs(dy) < (bot.entity.isInWater && dy > 0 ? 0.25 : 1) && !besideTheEnd) {
       // arrived at next point
       lastNodeTime = performance.now()
       if (stopPathing) {
