@@ -397,6 +397,25 @@ function inject (bot) {
     return true
   }
 
+  // How far a bot drifts once it lets go of the keys, for each block a tick it moves (its speed as the tick ends):
+  // its speed keeps a share of itself each tick, 0.91 in the air and 0.546 on ordinary ground, which adds up to
+  // about eleven ticks of it in the air and two on the ground.
+  const AIR_DRIFT = 11
+  const GROUND_DRIFT = 2.2
+
+  // Where to be over a ladder for a step down onto it, or null for any other step. A ladder is a fifth of a block thick, and
+  // its top is stood on: between it and the floor on the other side is a gap a fifth of a block wider than the bot. Making
+  // for the middle of the cell at a walk, the bot stopped on the ladder's top or went over the gap, and never got down.
+  function overLadder (p, next) {
+    if (bot.entity.isInWater || p.y - next.y < 1) return null
+    const cell = next.floored()
+    const ladder = bot.blockAt(cell, false)
+    if (ladder?.type !== ladderId || !ladder.shapes[0]) return null
+    const [x1, , z1, x2, , z2] = ladder.shapes[0]
+    const middle = (low, high) => high - low > 0.5 ? 0.5 : low < 0.5 ? (high + 1) / 2 : low / 2
+    return cell.offset(middle(x1, x2), 0, middle(z1, z2))
+  }
+
   function stop () {
     stopPathing = false
     stateGoal = null
@@ -614,11 +633,24 @@ function inject (bot) {
       dz = nextPoint.z - p.z
     }
 
+    const over = overLadder(p, nextPoint)
     bot.look(Math.atan2(-dx, -dz), 0)
     bot.setControlState('forward', true)
     bot.setControlState('jump', false)
 
-    if (bot.entity.isInWater) {
+    if (over) {
+      // It steers by where it would come to rest, not by where it is, and lets go of the keys once that is over the gap, or
+      // while it is still turning.
+      bot.setControlState('sprint', false)
+      const v = bot.entity.velocity
+      const drift = bot.entity.onGround ? GROUND_DRIFT : AIR_DRIFT
+      const restX = over.x - (p.x + v.x * drift)
+      const restZ = over.z - (p.z + v.z * drift)
+      const yaw = Math.atan2(-restX, -restZ)
+      const isThere = Math.abs(restX) < 0.08 && Math.abs(restZ) < 0.08
+      if (!isThere) bot.look(yaw, 0)
+      if (isThere || Math.cos(yaw - bot.entity.yaw) < 0.9) bot.setControlState('forward', false)
+    } else if (bot.entity.isInWater) {
       if (Math.abs(dx) <= 0.35 && Math.abs(dz) <= 0.35) bot.setControlState('forward', false)
       bot.setControlState('jump', true)
       bot.setControlState('sprint', false)
