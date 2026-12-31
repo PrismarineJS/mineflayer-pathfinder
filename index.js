@@ -586,7 +586,15 @@ function inject (bot) {
     let dx = nextPoint.x - p.x
     const dy = nextPoint.y - p.y
     let dz = nextPoint.z - p.z
-    if (Math.abs(dx) <= 0.35 && Math.abs(dz) <= 0.35 && Math.abs(dy) < (bot.entity.isInWater && dy > 0 ? 0.25 : 1)) {
+    // The goal asks for the cell the route ends in, and where a block is higher on one side the spot to stand on there is
+    // off the middle: a bot on the edge of a bed is close to that spot with its middle still over the next cell. It isn't
+    // there yet. Taken as arrived, the route was over with the goal not met, and the bot stayed in the next cell.
+    const isClose = Math.abs(dx) <= 0.35 && Math.abs(dz) <= 0.35 && Math.abs(dy) < (bot.entity.isInWater && dy > 0 ? 0.25 : 1)
+    // The goal is asked last: it can be costly to ask, as GoalLookAtBlock casts rays.
+    const besideTheEnd = isClose && path.length === 1 && !stopPathing && !bot.entity.isInWater && stateGoal &&
+      (Math.floor(nextPoint.x) !== Math.floor(p.x) || Math.floor(nextPoint.z) !== Math.floor(p.z)) &&
+      !stateGoal.isEnd(p.floored()) && !stateGoal.isEnd(p.floored().offset(0, 1, 0))
+    if (isClose && !besideTheEnd) {
       // arrived at next point
       lastNodeTime = performance.now()
       if (stopPathing) {
