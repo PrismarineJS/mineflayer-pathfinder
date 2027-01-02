@@ -238,7 +238,15 @@ function inject (bot) {
       const n2 = path[minI + 1]
       const d2 = bot.entity.position.distanceSquared(n2)
       const d12 = n1.distanceSquared(n2)
-      minI += d12 > d2 || reached ? 1 : 0
+      // The next node is not gone to past a step up that the bot has yet to take, or past the block a jump leaves from:
+      // there is no way to it from here, however near it is. Once the bot is past that block, on its jump, it is not
+      // turned back.
+      const p = bot.entity.position
+      const inCell = Math.floor(n1.x) === Math.floor(p.x) && Math.floor(n1.z) === Math.floor(p.z)
+      const along = ((p.x - n1.x) * (n2.x - n1.x) + (p.z - n1.z) * (n2.z - n1.z)) / (Math.hypot(n2.x - n1.x, n2.z - n1.z) || 1)
+      const below = dy > 0.5 && (n2.parkour || n2.y >= n1.y)
+      const leadsOn = !inCell && (below ? along < 1 : n2.parkour && along < 0.5)
+      minI += (d12 > d2 && !leadsOn) || reached ? 1 : 0
     }
 
     path.splice(0, minI)
